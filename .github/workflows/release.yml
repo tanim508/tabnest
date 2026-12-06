@@ -21,14 +21,20 @@ jobs:
 
       - run: npm install
 
-      - run: npm run release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build Windows installer
+        run: npx electron-builder --win --publish never
 
-      - name: Publish the release
+      - name: Read version
+        id: v
         shell: bash
-        run: |
-          VERSION=$(node -p "require('./package.json').version")
-          gh release edit "v$VERSION" --draft=false
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Upload to release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.v.outputs.version }}
+          name: Tabnest ${{ steps.v.outputs.version }}
+          files: |
+            dist/*.exe
+            dist/*.blockmap
+            dist/latest.yml
