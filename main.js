@@ -6,6 +6,25 @@ const crypto = require('crypto');
 
 /* ---------- crash recovery (GPU acceleration stays on) ---------- */
 const logCrash = err => { try { fs.appendFileSync(path.join(app.getPath('userData'), 'crash.log'), `[${new Date().toISOString()}] ${err && err.stack || err}\n`); } catch {} };
+// GPU stays ON by default. Only if the window never paints (blank screen on some PCs) the app
+// restarts itself once with GPU acceleration off and remembers that for next time.
+const GPU_FLAG = path.join(app.getPath('userData'), 'no-gpu');
+// Level 0 = normal. 1 = no GPU acceleration. 2 = also no separate GPU process (for very old PCs/drivers).
+let gpuLevel = 0;
+try { gpuLevel = parseInt(fs.readFileSync(GPU_FLAG, 'utf8'), 10) || 0; } catch {}
+if (gpuLevel >= 1) app.disableHardwareAcceleration();
+if (gpuLevel >= 2) { app.commandLine.appendSwitch('in-process-gpu'); app.commandLine.appendSwitch('disable-gpu-sandbox'); }
+let uiReadyTimer = null;
+function watchFirstPaint() {
+  clearTimeout(uiReadyTimer);
+  uiReadyTimer = setTimeout(() => {
+    logCrash('window did not paint within 8s');
+    if (gpuLevel < 2) {
+      try { fs.mkdirSync(path.dirname(GPU_FLAG), { recursive: true }); fs.writeFileSync(GPU_FLAG, String(gpuLevel + 1)); } catch {}
+      app.relaunch(); app.exit(0);
+    } else if (win && !win.isDestroyed()) win.webContents.reload();
+  }, 8000);
+}
 process.on('uncaughtException', logCrash);
 process.on('unhandledRejection', logCrash);
 // Chromium restarts a crashed GPU process by itself; reload everything so no view stays black.
@@ -240,6 +259,7 @@ const handle = (ch, fn) => ipcMain.handle(ch, (e, ...a) => {
   return fn(...a);
 });
 handle('state:get', () => snapshot());
+handle('app:ready', () => { clearTimeout(uiReadyTimer); });
 handle('profile:create', (name, color, ua) => {
   name = String(name || '').trim().slice(0, 24);
   if (!name) return;
@@ -309,7 +329,7 @@ handle('app:install-update', () => { if (updater) updater.quitAndInstall(); });
 /* ---------- window / lifecycle ---------- */
 function createWindow() {
   win = new BrowserWindow({
-    width: 1360, height: 860, minWidth: 980, minHeight: 600, backgroundColor: '#12141c', title: 'Tabnest',
+    width: 1360, height: 860, minWidth: 980, minHeight: 600, backgroundColor: '#12141c', title: 'Tabnest', icon: path.join(__dirname, 'build', 'icon.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true }
   });
   win.on('resize', layout);
@@ -324,6 +344,7 @@ function createWindow() {
   });
   shortcuts(win.webContents);
   win.webContents.once('did-finish-load', () => store.profiles.length ? selectProfile(store.profiles[0].id) : push());
+  watchFirstPaint();
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 }
 function setupUpdater() {

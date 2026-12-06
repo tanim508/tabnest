@@ -48,7 +48,10 @@ Each Release contains two files:
 - `Tabnest-Portable-x.y.z.exe`: one file, no install. Double-click to run. Does not auto-update.
 
 ## Crash recovery
-GPU acceleration stays on. If the window, a tab or the graphics process crashes or hangs, Tabnest reloads it automatically. Errors are written to `crash.log` in the data folder (`%APPDATA%\Tabnest`).
+GPU acceleration is on by default. If the window, a tab or the graphics process crashes or hangs, Tabnest reloads it automatically. If the main window never paints (blank screen on old PCs), Tabnest restarts itself with GPU acceleration off, and if that is still blank, once more without a separate GPU process. It remembers the setting in the `no-gpu` file in `%APPDATA%\Tabnest`; delete that file to go back to normal. Errors are written to `crash.log` in the same folder.
+
+## New in 1.1.1
+- App logo, plus the blank-window fix for old PCs (automatic GPU fallback).
 
 ## New in 1.1.0
 - Quick open buttons for Facebook, Instagram, TikTok, X and YouTube (they open inside the active account).

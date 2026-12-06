@@ -174,7 +174,7 @@ $('#url').addEventListener('keydown', e => {
 $('#url').addEventListener('focus', e => e.target.select());
 api.on('state', s => { S = s; render(); });
 api.on('focus-url', () => $('#url').focus());
-api.invoke('state:get').then(s => { S = s; render(); }).catch(err => {
+api.invoke('state:get').then(s => { S = s; render(); api.invoke('app:ready'); }).catch(err => {
   const d = document.createElement('pre');
   d.style.cssText = 'position:fixed;inset:0;margin:0;padding:24px;background:#12141c;color:#ff8d9b;white-space:pre-wrap;z-index:99';
   d.textContent = 'Tabnest could not start:\n' + (err && err.message || err);
