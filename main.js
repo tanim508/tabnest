@@ -3,6 +3,7 @@ const { app, BrowserWindow, WebContentsView, ipcMain, session, Menu, dialog } = 
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
+const { pathToFileURL } = require('url');
 
 /* ---------- crash recovery (GPU acceleration stays on) ---------- */
 const logCrash = err => { try { fs.appendFileSync(path.join(app.getPath('userData'), 'crash.log'), `[${new Date().toISOString()}] ${err && err.stack || err}\n`); } catch {} };
@@ -10,10 +11,10 @@ const logCrash = err => { try { fs.appendFileSync(path.join(app.getPath('userDat
 // restarts itself once with GPU acceleration off and remembers that for next time.
 const GPU_FLAG = path.join(app.getPath('userData'), 'no-gpu');
 // Level 0 = normal. 1 = no GPU acceleration. 2 = also no separate GPU process (for very old PCs/drivers).
-// Default is software rendering (works on old PCs without a usable GPU). The "Use graphics acceleration"
-// switch in Privacy and data turns the GPU on for PCs that have a good one.
-let wantGPU = false, gpuLevel = 0;
-try { const d = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'tabnest-data.json'), 'utf8')); wantGPU = !!(d.settings && d.settings.gpu); } catch {}
+// GPU acceleration is on by default. The "Use graphics acceleration" switch in Privacy and data
+// turns it off, and Tabnest also switches it off by itself if the window loads but never paints.
+let wantGPU = true, gpuLevel = 0;
+try { const d = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'tabnest-data.json'), 'utf8')); wantGPU = !(d.settings && d.settings.gpu === false); } catch {}
 try { gpuLevel = parseInt(fs.readFileSync(GPU_FLAG, 'utf8'), 10) || 0; } catch {}
 if (!wantGPU && gpuLevel < 1) gpuLevel = 1;
 if (gpuLevel >= 1) {
@@ -22,12 +23,13 @@ if (gpuLevel >= 1) {
   app.commandLine.appendSwitch('disable-gpu-compositing');
 }
 if (gpuLevel >= 2) { app.commandLine.appendSwitch('in-process-gpu'); app.commandLine.appendSwitch('disable-gpu-sandbox'); }
-let uiReadyTimer = null;
+let uiReadyTimer = null, uiLoaded = false;
 function watchFirstPaint() {
   clearTimeout(uiReadyTimer);
   uiReadyTimer = setTimeout(() => {
-    logCrash(`window did not paint within 15s (gpuLevel ${gpuLevel})`);
-    if (gpuLevel < 2) {
+    logCrash(`window did not paint within 15s (loaded ${uiLoaded}, gpuLevel ${gpuLevel})`);
+    if (!uiLoaded) loadUI(); // the page itself is missing: graphics settings are not the cause
+    else if (gpuLevel < 2) {
       try { fs.mkdirSync(path.dirname(GPU_FLAG), { recursive: true }); fs.writeFileSync(GPU_FLAG, String(gpuLevel + 1)); } catch {}
       app.relaunch(); app.exit(0);
     } else if (win && !win.isDestroyed()) win.webContents.reload();
@@ -46,7 +48,9 @@ function reloadAll() {
 }
 
 const SIDEBAR_W = 240, TOP_H = 92;
-const NEWTAB = path.join(__dirname, 'renderer', 'newtab.html');
+// The app pages sit next to main.js (flat layout); a renderer/ sub-folder is also accepted.
+const UI_DIR = fs.existsSync(path.join(__dirname, 'index.html')) ? __dirname : path.join(__dirname, 'renderer');
+const NEWTAB = path.join(UI_DIR, 'newtab.html');
 const CHROME_V = process.versions.chrome.split('.')[0];
 const DEVICES = {
   desktop: null,
@@ -60,7 +64,7 @@ const COLOR_RE = /^#[0-9a-f]{6}$/i;
 
 let win = null, shownTab = null, overlayOpen = false, htmlFullscreen = false;
 let quitting = false, updater = null, updateVersion = null, saveTimer = null, activeProfileId = null;
-let store = { profiles: [], settings: { clearOnExit: false, gpu: false }, history: {}, playlist: [], extensions: [] };
+let store = { profiles: [], settings: { clearOnExit: false, gpu: true }, history: {}, playlist: [], extensions: [] };
 const tabs = new Map();
 const activeTabByProfile = {};
 const configured = new Set();
@@ -72,7 +76,7 @@ function loadStore() {
     const d = JSON.parse(fs.readFileSync(storeFile(), 'utf8'));
     store.profiles = Array.isArray(d.profiles) ? d.profiles : [];
     store.settings.clearOnExit = !!(d.settings && d.settings.clearOnExit);
-    store.settings.gpu = !!(d.settings && d.settings.gpu);
+    store.settings.gpu = !(d.settings && d.settings.gpu === false);
     store.history = d.history && typeof d.history === 'object' ? d.history : {};
     store.playlist = Array.isArray(d.playlist) ? d.playlist.filter(isWeb).slice(0, 100) : [];
     store.extensions = Array.isArray(d.extensions) ? d.extensions.filter(p => typeof p === 'string') : [];
@@ -200,7 +204,7 @@ function openTab(pid, url) {
   });
   wc.on('unresponsive', () => setTimeout(() => { try { if (tabs.has(id) && wc.isCrashed()) wc.reload(); } catch {} }, 8000));
   shortcuts(wc);
-  if (url && isWeb(url)) wc.loadURL(url).catch(() => {}); else wc.loadFile(NEWTAB);
+  if (url && isWeb(url)) wc.loadURL(url).catch(() => {}); else wc.loadURL(pathToFileURL(NEWTAB).href).catch(() => {});
   if (pid === activeProfileId) { activeTabByProfile[pid] = id; showTab(id); }
   else { if (!activeTabByProfile[pid]) activeTabByProfile[pid] = id; push(); }
 }
@@ -339,14 +343,29 @@ handle('tab:device', (id, mode) => { const t = tabs.get(id); if (t && Object.has
 handle('app:install-update', () => { if (updater) updater.quitAndInstall(); });
 
 /* ---------- window / lifecycle ---------- */
+let loadTries = 0;
+const listDir = d => { try { return fs.readdirSync(d).join(', '); } catch (e) { return `(cannot read: ${e.code})`; } };
+// Shows a readable message instead of a blank window, and records what is inside the install folder.
+function showProblem(msg) {
+  const info = `${msg}\n\nApp folder: ${__dirname}\nFiles: ${listDir(__dirname)}\nVersion: ${app.getVersion()}`;
+  logCrash(info); clearTimeout(uiReadyTimer);
+  if (!win || win.isDestroyed()) return;
+  const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  win.webContents.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(`<body style="margin:0;padding:28px;background:#12141c;color:#e8eaf2;font:14px Segoe UI,sans-serif"><h2 style="color:#ff8d9b">Tabnest could not start</h2><pre style="white-space:pre-wrap;color:#8b90a8">${esc(info)}</pre><p>Please send a photo of this screen.</p></body>`)).catch(() => {});
+}
+function loadUI() {
+  const file = path.join(UI_DIR, 'index.html');
+  if (!fs.existsSync(file)) return showProblem('The file index.html is missing from the installed app.');
+  win.loadURL(pathToFileURL(file).href).catch(err => logCrash('loadUI: ' + err));
+}
 function createWindow() {
   win = new BrowserWindow({
-    width: 1360, height: 860, minWidth: 980, minHeight: 600, backgroundColor: '#12141c', title: 'Tabnest', icon: path.join(__dirname, 'build', 'icon.png'),
+    width: 1360, height: 860, minWidth: 980, minHeight: 600, backgroundColor: '#12141c', title: 'Tabnest', icon: path.join(__dirname, 'icon.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true }
   });
   win.on('resize', layout);
   win.webContents.on('render-process-gone', (_e, d) => { logCrash('window render-process-gone: ' + d.reason); if (!win.isDestroyed()) win.reload(); });
-  win.webContents.on('did-finish-load', () => logCrash('window loaded'));
+  win.webContents.on('did-finish-load', () => { uiLoaded = true; logCrash('window loaded'); });
   win.webContents.on('preload-error', (_e, p, err) => logCrash('preload-error: ' + (err && err.stack || err)));
   win.webContents.on('console-message', (_e, level, msg, line, src) => { if (level >= 2) logCrash(`renderer error: ${msg} (${src}:${line})`); });
   let hangTimer = null;
@@ -355,12 +374,13 @@ function createWindow() {
   win.webContents.on('did-fail-load', (_e, code, desc, _u, isMain) => {
     if (!isMain || code === -3) return;
     logCrash(`window did-fail-load: ${code} ${desc}`);
-    setTimeout(() => { if (win && !win.isDestroyed()) win.loadFile(path.join(__dirname, 'renderer', 'index.html')); }, 1000);
+    if (++loadTries <= 3) setTimeout(() => { if (win && !win.isDestroyed()) loadUI(); }, 1000);
+    else showProblem(`The window failed to load (${desc}).`);
   });
   shortcuts(win.webContents);
   win.webContents.once('did-finish-load', () => store.profiles.length ? selectProfile(store.profiles[0].id) : push());
   watchFirstPaint();
-  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  loadUI();
 }
 function setupUpdater() {
   if (!app.isPackaged) return;

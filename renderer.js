@@ -100,7 +100,7 @@ async function privacyModal() {
     h('button', { class: 'btn', onclick: sure('Sign out of every site?', async () => { await clearData(scope.value, 'logins', 'Signed out'); closeModal(); }) }, 'Sign out of all sites'),
     h('button', { class: 'btn danger', onclick: sure('Erase history, logins and site data?', async () => { await clearData(scope.value, 'everything', 'Everything erased'); closeModal(); }) }, 'Erase everything'),
     h('label', { class: 'row' }, toggle, 'Erase everything when I close Tabnest'),
-    h('label', { class: 'row' }, gpu, 'Use graphics acceleration (new PCs only, restart needed)'),
+    h('label', { class: 'row' }, gpu, 'Use graphics acceleration (turn off if the window is blank, restart needed)'),
     h('p', { class: 'hint' }, 'Data stays on this computer. Websites you sign in to still keep their own records on their servers.'),
     hist.length ? h('label', {}, 'Recent history') : null,
     hist.length ? h('div', { class: 'hist' }, hist.slice(0, 30).map(i => h('button', { title: i.url, onclick: async () => { closeModal(); await api.invoke('tab:new', i.url); } }, i.title))) : null));
