@@ -91,6 +91,8 @@ async function privacyModal() {
   const hist = p ? await api.invoke('history:list', p.id) : [];
   const toggle = h('input', { type: 'checkbox', checked: S.settings.clearOnExit ? 'checked' : null });
   toggle.addEventListener('change', () => api.invoke('settings:set', 'clearOnExit', toggle.checked));
+  const gpu = h('input', { type: 'checkbox', checked: S.settings.gpu ? 'checked' : null });
+  gpu.addEventListener('change', () => { api.invoke('settings:set', 'gpu', gpu.checked); toast('Restart Tabnest to apply'); });
   const sure = (msg, fn) => () => confirm(msg) && fn();
   openModal('Privacy and data', h('div', { class: 'stack' },
     h('label', {}, 'Clear data for'), scope,
@@ -98,6 +100,7 @@ async function privacyModal() {
     h('button', { class: 'btn', onclick: sure('Sign out of every site?', async () => { await clearData(scope.value, 'logins', 'Signed out'); closeModal(); }) }, 'Sign out of all sites'),
     h('button', { class: 'btn danger', onclick: sure('Erase history, logins and site data?', async () => { await clearData(scope.value, 'everything', 'Everything erased'); closeModal(); }) }, 'Erase everything'),
     h('label', { class: 'row' }, toggle, 'Erase everything when I close Tabnest'),
+    h('label', { class: 'row' }, gpu, 'Use graphics acceleration (new PCs only, restart needed)'),
     h('p', { class: 'hint' }, 'Data stays on this computer. Websites you sign in to still keep their own records on their servers.'),
     hist.length ? h('label', {}, 'Recent history') : null,
     hist.length ? h('div', { class: 'hist' }, hist.slice(0, 30).map(i => h('button', { title: i.url, onclick: async () => { closeModal(); await api.invoke('tab:new', i.url); } }, i.title))) : null));

@@ -1,7 +1,7 @@
 {
   "name": "tabnest",
   "productName": "Tabnest",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "Multi-profile desktop browser with isolated logins and one-click history clearing",
   "main": "main.js",
   "author": "tanim508",

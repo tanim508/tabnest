@@ -10,20 +10,28 @@ const logCrash = err => { try { fs.appendFileSync(path.join(app.getPath('userDat
 // restarts itself once with GPU acceleration off and remembers that for next time.
 const GPU_FLAG = path.join(app.getPath('userData'), 'no-gpu');
 // Level 0 = normal. 1 = no GPU acceleration. 2 = also no separate GPU process (for very old PCs/drivers).
-let gpuLevel = 0;
+// Default is software rendering (works on old PCs without a usable GPU). The "Use graphics acceleration"
+// switch in Privacy and data turns the GPU on for PCs that have a good one.
+let wantGPU = false, gpuLevel = 0;
+try { const d = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'tabnest-data.json'), 'utf8')); wantGPU = !!(d.settings && d.settings.gpu); } catch {}
 try { gpuLevel = parseInt(fs.readFileSync(GPU_FLAG, 'utf8'), 10) || 0; } catch {}
-if (gpuLevel >= 1) app.disableHardwareAcceleration();
+if (!wantGPU && gpuLevel < 1) gpuLevel = 1;
+if (gpuLevel >= 1) {
+  app.disableHardwareAcceleration();
+  app.commandLine.appendSwitch('disable-gpu');
+  app.commandLine.appendSwitch('disable-gpu-compositing');
+}
 if (gpuLevel >= 2) { app.commandLine.appendSwitch('in-process-gpu'); app.commandLine.appendSwitch('disable-gpu-sandbox'); }
 let uiReadyTimer = null;
 function watchFirstPaint() {
   clearTimeout(uiReadyTimer);
   uiReadyTimer = setTimeout(() => {
-    logCrash('window did not paint within 8s');
+    logCrash(`window did not paint within 15s (gpuLevel ${gpuLevel})`);
     if (gpuLevel < 2) {
       try { fs.mkdirSync(path.dirname(GPU_FLAG), { recursive: true }); fs.writeFileSync(GPU_FLAG, String(gpuLevel + 1)); } catch {}
       app.relaunch(); app.exit(0);
     } else if (win && !win.isDestroyed()) win.webContents.reload();
-  }, 8000);
+  }, 15000);
 }
 process.on('uncaughtException', logCrash);
 process.on('unhandledRejection', logCrash);
@@ -52,7 +60,7 @@ const COLOR_RE = /^#[0-9a-f]{6}$/i;
 
 let win = null, shownTab = null, overlayOpen = false, htmlFullscreen = false;
 let quitting = false, updater = null, updateVersion = null, saveTimer = null, activeProfileId = null;
-let store = { profiles: [], settings: { clearOnExit: false }, history: {}, playlist: [], extensions: [] };
+let store = { profiles: [], settings: { clearOnExit: false, gpu: false }, history: {}, playlist: [], extensions: [] };
 const tabs = new Map();
 const activeTabByProfile = {};
 const configured = new Set();
@@ -64,6 +72,7 @@ function loadStore() {
     const d = JSON.parse(fs.readFileSync(storeFile(), 'utf8'));
     store.profiles = Array.isArray(d.profiles) ? d.profiles : [];
     store.settings.clearOnExit = !!(d.settings && d.settings.clearOnExit);
+    store.settings.gpu = !!(d.settings && d.settings.gpu);
     store.history = d.history && typeof d.history === 'object' ? d.history : {};
     store.playlist = Array.isArray(d.playlist) ? d.playlist.filter(isWeb).slice(0, 100) : [];
     store.extensions = Array.isArray(d.extensions) ? d.extensions.filter(p => typeof p === 'string') : [];
@@ -296,7 +305,10 @@ handle('history:list', pid => (store.history[pid] || []).slice(0, 50));
 handle('clear', async (target, what) => {
   if (['history', 'logins', 'everything'].includes(what)) await clearTarget(target, what);
 });
-handle('settings:set', (key, val) => { if (key === 'clearOnExit') { store.settings.clearOnExit = !!val; saveNow(); push(); } });
+handle('settings:set', (key, val) => {
+  if (key === 'clearOnExit') { store.settings.clearOnExit = !!val; saveNow(); push(); }
+  else if (key === 'gpu') { store.settings.gpu = !!val; try { fs.unlinkSync(GPU_FLAG); } catch {} saveNow(); push(); }
+});
 handle('ui:overlay', open => { overlayOpen = !!open; if (overlayOpen) detach(); else showTab(activeTabByProfile[activeProfileId]); });
 handle('player:add', url => {
   const u = normalize(url);
@@ -334,6 +346,9 @@ function createWindow() {
   });
   win.on('resize', layout);
   win.webContents.on('render-process-gone', (_e, d) => { logCrash('window render-process-gone: ' + d.reason); if (!win.isDestroyed()) win.reload(); });
+  win.webContents.on('did-finish-load', () => logCrash('window loaded'));
+  win.webContents.on('preload-error', (_e, p, err) => logCrash('preload-error: ' + (err && err.stack || err)));
+  win.webContents.on('console-message', (_e, level, msg, line, src) => { if (level >= 2) logCrash(`renderer error: ${msg} (${src}:${line})`); });
   let hangTimer = null;
   win.on('unresponsive', () => { hangTimer = setTimeout(() => { if (win && !win.isDestroyed()) win.webContents.reload(); }, 8000); });
   win.on('responsive', () => clearTimeout(hangTimer));

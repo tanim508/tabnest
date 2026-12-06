@@ -47,8 +47,11 @@ Each Release contains two files:
 - `Tabnest-Setup-x.y.z.exe`: installer. Installs the app, adds a shortcut, updates itself.
 - `Tabnest-Portable-x.y.z.exe`: one file, no install. Double-click to run. Does not auto-update.
 
-## Crash recovery
-GPU acceleration is on by default. If the window, a tab or the graphics process crashes or hangs, Tabnest reloads it automatically. If the main window never paints (blank screen on old PCs), Tabnest restarts itself with GPU acceleration off, and if that is still blank, once more without a separate GPU process. It remembers the setting in the `no-gpu` file in `%APPDATA%\Tabnest`; delete that file to go back to normal. Errors are written to `crash.log` in the same folder.
+## Crash recovery and old PCs
+Tabnest starts with software rendering, which works on old PCs and graphics cards. On a good PC you can switch on graphics acceleration in Privacy and data (restart needed). If the window, a tab or the graphics process crashes or hangs, Tabnest reloads it automatically. If the main window never paints, it restarts itself with safer graphics settings and remembers them (`no-gpu` file in `%APPDATA%\Tabnest`). Errors and start-up events are written to `crash.log` in the same folder.
+
+## New in 1.1.2
+- Software rendering by default for old PCs, with an optional graphics-acceleration switch.
 
 ## New in 1.1.1
 - App logo, plus the blank-window fix for old PCs (automatic GPU fallback).
