@@ -1,0 +1,48 @@
+# Tabnest
+
+A desktop browser with separate profiles. Each profile has its own logins, cookies and site data, with any number of tabs. History and logins can be cleared in one click.
+
+## Run it on your computer
+1. Install Node.js 20+ from nodejs.org.
+2. In this folder: `npm install` then `npm start`.
+
+## Put it on GitHub
+1. Create a new repository named `tabnest` on github.com (public is simplest, see below).
+2. Edit `package.json`: replace `tanim508` (in `build.publish`) and `tanim508`.
+3. In this folder:
+   ```
+   git init
+   git add .
+   git commit -m "First version"
+   git branch -M main
+   git remote add origin https://github.com/tanim508/tabnest.git
+   git push -u origin main
+   ```
+
+## Publish a downloadable version (first release)
+```
+git tag v1.0.0
+git push origin v1.0.0
+```
+GitHub Actions builds the Windows installer and attaches it to a Release (Repository > Releases). That Release page link is the download link. Send it on Telegram or anywhere. Anyone on Windows can download `Tabnest-Setup-1.0.0.exe` and install it.
+
+## Update the app later
+1. Change the code.
+2. Raise `version` in `package.json` (for example 1.0.1).
+3. `git add . && git commit -m "Update" && git push`
+4. `git tag v1.0.1 && git push origin v1.0.1`
+
+Installed copies check for updates on start and every 4 hours, download the new version quietly, and show a "Restart to update" button. Windows may show a SmartScreen warning because the installer is not code-signed. Choose "More info" then "Run anyway".
+
+## Public or private repository
+Auto-update and download links work for anyone only when the repository (or a separate releases-only repository) is public. If you keep the source private, create a second public repo for releases and point `build.publish.repo` at it, then use a personal access token as the `GH_TOKEN` secret instead of the default one.
+
+## Privacy notes
+- Everything is stored on your computer. "Erase everything when I close Tabnest" is in Privacy and data.
+- Sites you sign in to keep their own records on their servers; no browser can remove that.
+- Shortcuts: Ctrl+T new tab, Ctrl+W close tab, Ctrl+L address bar, Ctrl+R reload.
+
+## Files people download
+Each Release contains two files:
+- `Tabnest-Setup-x.y.z.exe`: installer. Installs the app, adds a shortcut, updates itself.
+- `Tabnest-Portable-x.y.z.exe`: one file, no install. Double-click to run. Does not auto-update.

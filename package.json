@@ -1,0 +1,55 @@
+{
+  "name": "tabnest",
+  "productName": "Tabnest",
+  "version": "1.0.0",
+  "description": "Multi-profile desktop browser with isolated logins and one-click history clearing",
+  "main": "main.js",
+  "author": "tanim508",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win",
+    "release": "electron-builder --win --publish always"
+  },
+  "dependencies": {
+    "electron-updater": "^6.3.9"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.tanim508.tabnest",
+    "productName": "Tabnest",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer/**",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "Tabnest-Setup-${version}.exe"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "tanim508",
+        "repo": "tabnest"
+      }
+    ],
+    "portable": {
+      "artifactName": "Tabnest-Portable-${version}.exe"
+    }
+  }
+}

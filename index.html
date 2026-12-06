@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; img-src 'self' data: https: http:; script-src 'self'">
+<title>Tabnest</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<aside class="side">
+  <div class="brand">Tabnest</div>
+  <div class="label">Profiles</div>
+  <div id="profiles"></div>
+  <button id="addProfile" class="btn ghost">New profile</button>
+  <div class="grow"></div>
+  <div id="update" class="update hidden"></div>
+  <button id="privacy" class="btn">Privacy and data</button>
+  <div id="version" class="version"></div>
+</aside>
+<main>
+  <div class="tabstrip" id="tabs"></div>
+  <div class="toolbar">
+    <button class="icon" id="back" title="Back">&#8592;</button>
+    <button class="icon" id="forward" title="Forward">&#8594;</button>
+    <button class="icon" id="reload" title="Reload">&#8635;</button>
+    <input id="url" class="url" placeholder="Search or type a web address" spellcheck="false">
+    <button class="btn" id="quickClear" title="Clear history and cache for this profile">Clear history</button>
+  </div>
+  <div id="empty" class="empty"></div>
+</main>
+<div id="modal" class="modal hidden"></div>
+<script src="renderer.js"></script>
+</body>
+</html>
