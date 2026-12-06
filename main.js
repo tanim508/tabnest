@@ -1,9 +1,11 @@
 'use strict';
-const { app, BrowserWindow, WebContentsView, ipcMain, session, Menu, dialog } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, session, Menu, dialog, shell, Notification, safeStorage, clipboard, net, screen, nativeTheme } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const { pathToFileURL } = require('url');
+
+nativeTheme.themeSource = 'dark';
 
 /* ---------- crash recovery (GPU acceleration stays on) ---------- */
 const logCrash = err => { try { fs.appendFileSync(path.join(app.getPath('userData'), 'crash.log'), `[${new Date().toISOString()}] ${err && err.stack || err}\n`); } catch {} };
@@ -11,8 +13,6 @@ const logCrash = err => { try { fs.appendFileSync(path.join(app.getPath('userDat
 // restarts itself once with GPU acceleration off and remembers that for next time.
 const GPU_FLAG = path.join(app.getPath('userData'), 'no-gpu');
 // Level 0 = normal. 1 = no GPU acceleration. 2 = also no separate GPU process (for very old PCs/drivers).
-// GPU acceleration is on by default. The "Use graphics acceleration" switch in Privacy and data
-// turns it off, and Tabnest also switches it off by itself if the window loads but never paints.
 let wantGPU = true, gpuLevel = 0;
 try { const d = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'tabnest-data.json'), 'utf8')); wantGPU = !(d.settings && d.settings.gpu === false); } catch {}
 try { gpuLevel = parseInt(fs.readFileSync(GPU_FLAG, 'utf8'), 10) || 0; } catch {}
@@ -45,9 +45,15 @@ app.on('child-process-gone', (_e, d) => {
 function reloadAll() {
   try { if (win && !win.isDestroyed()) win.webContents.reload(); } catch {}
   for (const t of tabs.values()) { try { t.view.webContents.reload(); } catch {} }
+  for (const t of play.tiles.values()) { try { t.view.webContents.reload(); } catch {} }
 }
 
-const SIDEBAR_W = 240, TOP_H = 92;
+/* ---------- constants ---------- */
+const TOP_H = 96;          // tab strip (44) + toolbar (52) in the main window
+const TAB_BAR = 44;        // slim toolbar of a separate tab window
+const PLAY_MAX = 50;
+const GH = { owner: 'tanim508', repo: 'tabnest' };
+const RELEASES_URL = `https://github.com/${GH.owner}/${GH.repo}/releases/latest`;
 // The app pages sit next to main.js (flat layout); a renderer/ sub-folder is also accepted.
 const UI_DIR = fs.existsSync(path.join(__dirname, 'index.html')) ? __dirname : path.join(__dirname, 'renderer');
 const NEWTAB = path.join(UI_DIR, 'newtab.html');
@@ -57,28 +63,43 @@ const DEVICES = {
   android: { ua: `Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${CHROME_V}.0.0.0 Mobile Safari/537.36`, w: 412, h: 915, dpr: 2.6 },
   iphone: { ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1', w: 390, h: 844, dpr: 3 }
 };
+const PLATFORMS = {
+  other: null, facebook: 'https://www.facebook.com/', instagram: 'https://www.instagram.com/', tiktok: 'https://www.tiktok.com/',
+  youtube: 'https://www.youtube.com/', x: 'https://x.com/', linkedin: 'https://www.linkedin.com/'
+};
+const SEARCH_PREFIX = 'https://duckduckgo.com/?q=';
 const DEFAULT_UA = app.userAgentFallback.replace(/\s(?:Electron|tabnest)\/[\d.]+/gi, '');
-const cleanUA = u => String(u || '').replace(/\s+/g, ' ').trim().slice(0, 500);
+const cleanUA = u => String(u || '').replace(/[^\x20-\x7e]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 500);
 const profileUA = pid => { const p = store.profiles.find(p => p.id === pid); return (p && p.ua) || DEFAULT_UA; };
 const COLOR_RE = /^#[0-9a-f]{6}$/i;
+const isMobileUA = ua => /Mobi|Android|iPhone|iPad/i.test(ua || '');
 
-let win = null, shownTab = null, overlayOpen = false, htmlFullscreen = false;
-let quitting = false, updater = null, updateVersion = null, saveTimer = null, activeProfileId = null;
-let store = { profiles: [], settings: { clearOnExit: false, gpu: true }, history: {}, playlist: [], extensions: [] };
-const tabs = new Map();
-const activeTabByProfile = {};
+let win = null, shownTab = null, overlayOpen = false, htmlFullscreen = false, mode = 'browse', sidebarW = 244;
+let quitting = false, saveTimer = null, activeProfileId = null, extCount = 0;
+let store = { profiles: [], settings: { clearOnExit: false, gpu: true }, history: {}, extensions: [] };
+const tabs = new Map();                 // every browser tab (the in-app one of a profile + its separate windows)
+const activeTabByProfile = {};          // profile id -> id of its in-app tab
 const configured = new Set();
+const play = { profileId: null, mobile: true, tiles: new Map() };
 
 /* ---------- storage ---------- */
 const storeFile = () => path.join(app.getPath('userData'), 'tabnest-data.json');
+function sanitizeProfile(p) {
+  if (!p || typeof p !== 'object' || typeof p.id !== 'string') return null;
+  const proxy = p.proxy && typeof p.proxy.server === 'string' && p.proxy.server
+    ? { server: p.proxy.server.slice(0, 120), user: String(p.proxy.user || '').slice(0, 100), pass: String(p.proxy.pass || '') } : null;
+  return {
+    id: p.id, name: String(p.name || 'Account').slice(0, 24), color: COLOR_RE.test(p.color) ? p.color : '#7c8cff',
+    type: Object.hasOwn(PLATFORMS, p.type) ? p.type : 'other', ua: cleanUA(p.ua), lang: cleanLang(p.lang), notes: String(p.notes || '').slice(0, 200), proxy
+  };
+}
 function loadStore() {
   try {
     const d = JSON.parse(fs.readFileSync(storeFile(), 'utf8'));
-    store.profiles = Array.isArray(d.profiles) ? d.profiles : [];
+    store.profiles = Array.isArray(d.profiles) ? d.profiles.map(sanitizeProfile).filter(Boolean) : [];
     store.settings.clearOnExit = !!(d.settings && d.settings.clearOnExit);
     store.settings.gpu = !(d.settings && d.settings.gpu === false);
     store.history = d.history && typeof d.history === 'object' ? d.history : {};
-    store.playlist = Array.isArray(d.playlist) ? d.playlist.filter(isWeb).slice(0, 100) : [];
     store.extensions = Array.isArray(d.extensions) ? d.extensions.filter(p => typeof p === 'string') : [];
   } catch {}
 }
@@ -93,16 +114,33 @@ function normalize(input) {
   if (/^https?:\/\//i.test(s)) return isWeb(s) ? s : null;
   if (!/\s/.test(s) && /^([\w-]+\.)+[a-z]{2,}(:\d+)?([\/?#].*)?$/i.test(s)) return 'https://' + s;
   if (/^localhost(:\d+)?([\/?#].*)?$/i.test(s)) return 'http://' + s;
-  return 'https://duckduckgo.com/?q=' + encodeURIComponent(s);
+  return SEARCH_PREFIX + encodeURIComponent(s);
+}
+function cleanLang(l) { return String(l || '').replace(/[^a-zA-Z0-9,;=.\-\s]/g, '').trim().slice(0, 60); }
+function normalizeProxy(s) {
+  s = String(s || '').trim();
+  if (!s) return '';
+  if (!/^[a-z0-9]+:\/\//i.test(s)) s = 'http://' + s;
+  return /^(https?|socks4|socks5):\/\/[A-Za-z0-9.\-_\[\]:]{1,100}$/i.test(s) ? s : null;
+}
+const encPass = s => { if (!s) return ''; try { if (safeStorage.isEncryptionAvailable()) return 'enc:' + safeStorage.encryptString(s).toString('base64'); } catch {} return 'raw:' + Buffer.from(s).toString('base64'); };
+const decPass = s => { try { if (s.startsWith('enc:')) return safeStorage.decryptString(Buffer.from(s.slice(4), 'base64')); if (s.startsWith('raw:')) return Buffer.from(s.slice(4), 'base64').toString(); } catch {} return ''; };
+function applyNetwork(pid) {
+  const p = store.profiles.find(p => p.id === pid);
+  const ses = session.fromPartition(`persist:profile-${pid}`);
+  ses.setUserAgent(profileUA(pid), (p && p.lang) || undefined);
+  if (p && p.proxy && p.proxy.server) ses.setProxy({ proxyRules: p.proxy.server }).catch(() => {});
+  else ses.setProxy({ mode: 'system' }).catch(() => {});
 }
 function getSession(pid) {
   const ses = session.fromPartition(`persist:profile-${pid}`);
   if (!configured.has(pid)) {
     configured.add(pid);
-    // Present as plain Chromium so sign-in pages treat it like a normal browser.
-    ses.setUserAgent(profileUA(pid)); // the account's own user agent, or plain Chromium
+    applyNetwork(pid); // the account's own user agent / language / proxy
     for (const p of store.extensions) ses.loadExtension(p, { allowFileAccess: true }).catch(() => {});
-    ses.setPermissionRequestHandler((_wc, perm, cb) => cb(['fullscreen', 'clipboard-sanitized-write'].includes(perm)));
+    const ok = ['fullscreen', 'clipboard-sanitized-write'];
+    ses.setPermissionRequestHandler((_wc, perm, cb) => cb(ok.includes(perm)));
+    ses.setPermissionCheckHandler((_wc, perm) => ok.includes(perm));
   }
   return ses;
 }
@@ -114,74 +152,151 @@ function recordHistory(pid, title, url) {
   if (list.length > 200) list.length = 200;
   saveSoon();
 }
+const newerVersion = (a, b) => {
+  const pa = String(a).split('.').map(n => parseInt(n, 10) || 0), pb = String(b).split('.').map(n => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) { if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0); }
+  return false;
+};
 
 /* ---------- state ---------- */
+const upd = { state: 'idle', version: null, percent: 0, auto: false, error: null };
+function publicProfile(p) {
+  return { id: p.id, name: p.name, color: p.color, type: p.type, ua: p.ua, lang: p.lang, notes: p.notes,
+    proxy: p.proxy ? { server: p.proxy.server, user: p.proxy.user, hasPass: !!p.proxy.pass } : null };
+}
+function tabInfo(t) {
+  const h = t.view.webContents.navigationHistory;
+  return { id: t.id, device: t.device, title: t.title, favicon: t.favicon, loading: t.loading, external: !!t.win,
+    url: t.url.startsWith('file:') ? '' : t.url, canBack: h.canGoBack(), canForward: h.canGoForward() };
+}
 function snapshot() {
   const counts = {};
   for (const t of tabs.values()) counts[t.profileId] = (counts[t.profileId] || 0) + 1;
   const mine = [...tabs.values()].filter(t => t.profileId === activeProfileId);
   return {
-    version: app.getVersion(),
-    profiles: store.profiles, playlist: store.playlist, extensions: store.extensions, counts, settings: store.settings, updateVersion,
+    version: app.getVersion(), mode, profiles: store.profiles.map(publicProfile), extensions: store.extensions, counts,
+    settings: store.settings, update: { ...upd, url: RELEASES_URL },
     activeProfileId, activeTabId: activeTabByProfile[activeProfileId] || null,
-    tabs: mine.map(t => {
-      const h = t.view.webContents.navigationHistory;
-      return { id: t.id, device: t.device, title: t.title, favicon: t.favicon, loading: t.loading,
-        url: t.url.startsWith('file:') ? '' : t.url, canBack: h.canGoBack(), canForward: h.canGoForward() };
-    })
+    tabs: mine.map(tabInfo),
+    play: { profileId: play.profileId, mobile: play.mobile, max: PLAY_MAX,
+      tiles: [...play.tiles.values()].map(t => ({ id: t.id, url: t.url, title: t.title, loading: t.loading, muted: t.muted })) }
   };
 }
 function push() { if (win && !win.isDestroyed()) win.webContents.send('state', snapshot()); }
+function twState(t) {
+  const h = t.view.webContents.navigationHistory;
+  return { url: t.url.startsWith('file:') ? '' : t.url, title: t.title, loading: t.loading, canBack: h.canGoBack(), canForward: h.canGoForward() };
+}
+function pushTW(t) { if (t.win && !t.win.isDestroyed()) t.win.webContents.send('tw:state', twState(t)); }
+function touch(t) { push(); pushTW(t); if (t.win && !t.win.isDestroyed()) t.win.setTitle(`${t.title || 'Tabnest'} - Tabnest`); }
 
-/* ---------- layout / tabs ---------- */
+/* ---------- views: layout of the in-app tab and the Play tiles ---------- */
 function layout() {
   if (!win || !shownTab) return;
   const [w, h] = win.getContentSize();
   shownTab.view.setBounds(htmlFullscreen
     ? { x: 0, y: 0, width: w, height: h }
-    : { x: SIDEBAR_W, y: TOP_H, width: Math.max(0, w - SIDEBAR_W), height: Math.max(0, h - TOP_H) });
+    : { x: sidebarW, y: TOP_H, width: Math.max(0, w - sidebarW), height: Math.max(0, h - TOP_H) });
 }
 function detach() {
   if (shownTab) { try { win.contentView.removeChildView(shownTab.view); } catch {} shownTab = null; }
 }
-function showTab(id) {
-  detach();
-  const tab = tabs.get(id);
-  if (tab && !overlayOpen) { win.contentView.addChildView(tab.view); shownTab = tab; layout(); tab.view.webContents.focus(); }
-  push();
+function refreshViews() {
+  if (!win || win.isDestroyed()) return;
+  const want = mode === 'browse' && !overlayOpen ? tabs.get(activeTabByProfile[activeProfileId]) : null;
+  if (shownTab && shownTab !== want) detach();
+  if (want && shownTab !== want && !want.win) { win.contentView.addChildView(want.view); shownTab = want; want.view.webContents.focus(); }
+  layout();
+  for (const t of play.tiles.values()) {
+    const show = mode === 'play' && !overlayOpen && t.rect && t.rect.width > 20 && t.rect.height > 20;
+    if (show) {
+      if (!t.attached) { win.contentView.addChildView(t.view); t.attached = true; }
+      t.view.setBounds(t.rect);
+    } else if (t.attached) { try { win.contentView.removeChildView(t.view); } catch {} t.attached = false; }
+  }
 }
-function shortcuts(wc) {
+function showTab(id) {
+  const t = tabs.get(id);
+  if (t && !t.win) activeTabByProfile[t.profileId] = id;
+  refreshViews(); push();
+}
+
+/* ---------- tabs ---------- */
+function shortcuts(wc, tab) {
   wc.on('before-input-event', (e, i) => {
     if (i.type !== 'keyDown' || !(i.control || i.meta)) return;
-    const k = i.key.toLowerCase(), cur = activeTabByProfile[activeProfileId];
-    if (k === 't') { e.preventDefault(); openTab(activeProfileId); }
-    else if (k === 'w') { e.preventDefault(); if (cur) closeTab(cur); }
-    else if (k === 'r' && cur) { e.preventDefault(); tabs.get(cur).view.webContents.reload(); }
-    else if (k === 'l') { e.preventDefault(); win.webContents.focus(); win.webContents.send('focus-url'); }
+    const k = i.key.toLowerCase(), cur = tab || tabs.get(activeTabByProfile[activeProfileId]);
+    if (k === 't') { e.preventDefault(); openTab(tab ? tab.profileId : activeProfileId, null, { external: true, device: cur && cur.device }); }
+    else if (k === 'w') { if (tab && tab.win) { e.preventDefault(); closeTab(tab.id); } }
+    else if (k === 'r' && cur) { e.preventDefault(); cur.view.webContents.reload(); }
+    else if (k === 'l') {
+      e.preventDefault();
+      if (tab && tab.win && !tab.win.isDestroyed()) { tab.win.webContents.focus(); tab.win.webContents.send('tw:focus-url'); }
+      else if (win) { win.webContents.focus(); win.webContents.send('focus-url'); }
+    }
   });
 }
-function setDevice(tab, mode) {
-  const wc = tab.view.webContents, d = DEVICES[mode];
-  tab.device = mode;
+function setDevice(tab, m, reload = true) {
+  const wc = tab.view.webContents, d = DEVICES[m];
+  tab.device = m;
   if (!d) { wc.disableDeviceEmulation(); wc.setUserAgent(profileUA(tab.profileId)); }
   else {
     wc.setUserAgent(d.ua);
     wc.enableDeviceEmulation({ screenPosition: 'mobile', screenSize: { width: d.w, height: d.h }, viewPosition: { x: 0, y: 0 }, deviceScaleFactor: d.dpr, viewSize: { width: d.w, height: d.h }, scale: 1 });
   }
-  wc.reload();
+  if (reload) wc.reload();
 }
-function openTab(pid, url) {
+function makeView(pid) {
+  return new WebContentsView({ webPreferences: { session: getSession(pid), contextIsolation: true, nodeIntegration: false, sandbox: true } });
+}
+// A separate, small window for an extra tab. Its size follows the account's user agent
+// (phone-sized for a mobile user agent, a compact desktop window otherwise).
+function createTabWindow(tab, device) {
+  const d = DEVICES[device];
+  let w = 1040, h = 720;
+  if (d) { w = d.w; h = d.h; } else if (isMobileUA(profileUA(tab.profileId))) { w = 412; h = 860; }
+  const wa = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  w = Math.min(w, wa.width - 40); h = Math.min(h, wa.height - 40 - TAB_BAR);
+  const n = extCount++ % 8;
+  const bw = new BrowserWindow({
+    width: w, height: h + TAB_BAR, useContentSize: true, minWidth: 320, minHeight: 300,
+    x: Math.max(wa.x, wa.x + wa.width - w - 24 - n * 28), y: wa.y + 24 + n * 28,
+    backgroundColor: '#0b0f17', title: 'Tabnest', icon: path.join(__dirname, 'icon.png'), autoHideMenuBar: true,
+    webPreferences: { preload: path.join(__dirname, 'tabwin-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true }
+  });
+  bw.setMenu(null);
+  tab.win = bw;
+  const fit = () => {
+    if (bw.isDestroyed()) return;
+    const [cw, ch] = bw.getContentSize();
+    tab.view.setBounds(tab.fs ? { x: 0, y: 0, width: cw, height: ch } : { x: 0, y: TAB_BAR, width: cw, height: Math.max(0, ch - TAB_BAR) });
+  };
+  tab.fit = fit;
+  bw.contentView.addChildView(tab.view);
+  bw.on('resize', fit);
+  bw.on('closed', () => dropTab(tab));
+  bw.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  bw.webContents.on('will-navigate', e => e.preventDefault());
+  bw.webContents.once('did-finish-load', () => pushTW(tab));
+  shortcuts(bw.webContents, tab);
+  bw.loadFile(path.join(UI_DIR, 'tabwin.html')).catch(() => {});
+  fit();
+}
+function openTab(pid, url, opts = {}) {
   if (!store.profiles.find(p => p.id === pid)) return;
+  const hasMain = [...tabs.values()].some(t => t.profileId === pid && !t.win);
+  const external = hasMain || opts.external === true;
   const id = crypto.randomUUID();
-  const view = new WebContentsView({ webPreferences: { session: getSession(pid), contextIsolation: true, nodeIntegration: false, sandbox: true } });
-  const tab = { id, profileId: pid, view, title: 'New tab', url: '', favicon: '', loading: false, device: 'desktop' };
+  const view = makeView(pid);
+  const tab = { id, profileId: pid, view, win: null, fs: false, title: 'New tab', url: '', favicon: '', loading: false, device: 'desktop' };
   tabs.set(id, tab);
   const wc = view.webContents;
   wc.setUserAgent(profileUA(pid)); // every tab of this account runs under its user agent
+  if (opts.device && Object.hasOwn(DEVICES, opts.device) && opts.device !== 'desktop') setDevice(tab, opts.device, false);
   wc.setWindowOpenHandler(d => {
     if (d.disposition === 'new-window' && d.features) // login pop-ups keep their opener
-      return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true } };
-    if (isWeb(d.url)) openTab(pid, d.url);
+      return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } } };
+    if (isWeb(d.url)) openTab(pid, d.url, { external: true, device: tab.device });
     return { action: 'deny' };
   });
   wc.on('will-navigate', (e, u) => { if (!isWeb(u)) e.preventDefault(); });
@@ -189,52 +304,108 @@ function openTab(pid, url) {
     tab.title = t || tab.title;
     const h = store.history[pid];
     if (h && h[0] && h[0].url === tab.url) { h[0].title = tab.title; saveSoon(); }
-    push();
+    touch(tab);
   });
-  wc.on('page-favicon-updated', (_e, f) => { tab.favicon = isWeb(f[0] || '') ? f[0] : ''; push(); });
-  wc.on('did-start-loading', () => { tab.loading = true; push(); });
-  wc.on('did-stop-loading', () => { tab.loading = false; push(); });
-  wc.on('did-navigate', (_e, u) => { tab.url = u; recordHistory(pid, tab.title, u); push(); });
-  wc.on('did-navigate-in-page', (_e, u, main) => { if (main) { tab.url = u; push(); } });
-  wc.on('enter-html-full-screen', () => { htmlFullscreen = true; win.setFullScreen(true); layout(); });
-  wc.on('leave-html-full-screen', () => { htmlFullscreen = false; win.setFullScreen(false); layout(); });
+  wc.on('page-favicon-updated', (_e, f) => { tab.favicon = isWeb(f[0] || '') ? f[0] : ''; touch(tab); });
+  wc.on('did-start-loading', () => { tab.loading = true; touch(tab); });
+  wc.on('did-stop-loading', () => { tab.loading = false; touch(tab); });
+  wc.on('did-navigate', (_e, u) => { tab.url = u; recordHistory(pid, tab.title, u); touch(tab); });
+  wc.on('did-navigate-in-page', (_e, u, main) => { if (main) { tab.url = u; touch(tab); } });
+  wc.on('enter-html-full-screen', () => {
+    if (tab.win && !tab.win.isDestroyed()) { tab.fs = true; tab.win.setFullScreen(true); tab.fit(); }
+    else { htmlFullscreen = true; win.setFullScreen(true); layout(); }
+  });
+  wc.on('leave-html-full-screen', () => {
+    if (tab.win && !tab.win.isDestroyed()) { tab.fs = false; tab.win.setFullScreen(false); tab.fit(); }
+    else { htmlFullscreen = false; win.setFullScreen(false); layout(); }
+  });
   wc.on('render-process-gone', (_e, d) => { // a crashed tab comes back by itself
     logCrash('tab render-process-gone: ' + d.reason);
     if (d.reason !== 'clean-exit' && tabs.has(id)) setTimeout(() => { try { wc.reload(); } catch {} }, 500);
   });
   wc.on('unresponsive', () => setTimeout(() => { try { if (tabs.has(id) && wc.isCrashed()) wc.reload(); } catch {} }, 8000));
-  shortcuts(wc);
+  wc.on('context-menu', (_e, p) => {
+    const items = [];
+    if (p.linkURL && isWeb(p.linkURL)) items.push(
+      { label: 'Open link in new window', click: () => openTab(pid, p.linkURL, { external: true, device: tab.device }) },
+      { label: 'Copy link address', click: () => clipboard.writeText(p.linkURL) }, { type: 'separator' });
+    if (p.isEditable) items.push({ role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }, { type: 'separator' });
+    else if (p.selectionText) items.push({ role: 'copy' }, { type: 'separator' });
+    const nh = wc.navigationHistory;
+    items.push({ label: 'Back', enabled: nh.canGoBack(), click: () => nh.goBack() },
+      { label: 'Forward', enabled: nh.canGoForward(), click: () => nh.goForward() },
+      { label: 'Reload', click: () => wc.reload() });
+    Menu.buildFromTemplate(items).popup({ window: tab.win && !tab.win.isDestroyed() ? tab.win : win });
+  });
+  shortcuts(wc, tab);
+  if (external) createTabWindow(tab, opts.device);
   if (url && isWeb(url)) wc.loadURL(url).catch(() => {}); else wc.loadURL(pathToFileURL(NEWTAB).href).catch(() => {});
-  if (pid === activeProfileId) { activeTabByProfile[pid] = id; showTab(id); }
-  else { if (!activeTabByProfile[pid]) activeTabByProfile[pid] = id; push(); }
+  if (!external) { activeTabByProfile[pid] = id; if (pid === activeProfileId) showTab(id); else push(); }
+  else push();
 }
-function destroyTab(tab) {
-  if (shownTab === tab) detach();
-  tabs.delete(tab.id);
-  try { tab.view.webContents.close(); } catch {}
+function dropTab(t) {
+  if (!tabs.has(t.id)) return;
+  if (shownTab === t) detach();
+  tabs.delete(t.id);
+  try { t.view.webContents.close(); } catch {}
+  push();
+}
+function destroyTab(t) {
+  if (shownTab === t) detach();
+  tabs.delete(t.id);
+  try { t.view.webContents.close(); } catch {}
+  if (t.win && !t.win.isDestroyed()) t.win.destroy();
 }
 function closeTab(id) {
-  const tab = tabs.get(id);
-  if (!tab) return;
-  const pid = tab.profileId;
-  const sib = [...tabs.values()].filter(t => t.profileId === pid);
-  const idx = sib.indexOf(tab);
-  destroyTab(tab);
-  if (activeTabByProfile[pid] === id) {
-    const rest = sib.filter(t => t !== tab);
-    const next = rest[Math.min(idx, rest.length - 1)];
-    activeTabByProfile[pid] = next ? next.id : null;
-    if (pid === activeProfileId) { if (next) showTab(next.id); else openTab(pid); return; }
-  }
-  push();
+  const t = tabs.get(id);
+  if (!t) return;
+  if (t.win) { if (!t.win.isDestroyed()) t.win.close(); else dropTab(t); return; }
+  t.view.webContents.loadURL(pathToFileURL(NEWTAB).href).catch(() => {}); // the in-app tab just goes back to the start page
 }
 function selectProfile(pid) {
   if (!store.profiles.find(p => p.id === pid)) return;
-  activeProfileId = pid;
-  const mine = [...tabs.values()].filter(t => t.profileId === pid);
-  if (!mine.length) return openTab(pid);
-  showTab(activeTabByProfile[pid] && tabs.has(activeTabByProfile[pid]) ? activeTabByProfile[pid] : mine[0].id);
+  activeProfileId = pid; mode = 'browse';
+  const main = [...tabs.values()].find(t => t.profileId === pid && !t.win);
+  if (!main) return openTab(pid, null, { external: false });
+  showTab(main.id);
 }
+
+/* ---------- Play: many videos at once ---------- */
+const VIDEO = `(()=>{let b=null,m=0;for(const v of document.querySelectorAll('video')){const r=v.getBoundingClientRect();const w=Math.max(0,Math.min(r.right,innerWidth)-Math.max(r.left,0)),h=Math.max(0,Math.min(r.bottom,innerHeight)-Math.max(r.top,0));if(w*h>m){m=w*h;b=v}}return b})()`;
+const sendKey = (wc, key) => { try { wc.sendInputEvent({ type: 'keyDown', keyCode: key }); wc.sendInputEvent({ type: 'keyUp', keyCode: key }); } catch {} };
+function tileDevice(t, reload) {
+  const wc = t.view.webContents;
+  wc.setUserAgent(play.mobile ? DEVICES.android.ua : profileUA(t.profileId));
+  if (play.mobile && t.rect && t.rect.width > 20 && t.rect.height > 20) {
+    const s = { width: t.rect.width, height: t.rect.height };
+    wc.enableDeviceEmulation({ screenPosition: 'mobile', screenSize: s, viewPosition: { x: 0, y: 0 }, deviceScaleFactor: 0, viewSize: s, scale: 1 });
+  } else wc.disableDeviceEmulation();
+  if (reload) wc.reload();
+}
+function addTile(pid, url) {
+  const id = crypto.randomUUID();
+  const view = makeView(pid);
+  const t = { id, profileId: pid, view, url, title: '', loading: true, muted: true, rect: null, attached: false };
+  play.tiles.set(id, t);
+  const wc = view.webContents;
+  wc.setAudioMuted(true);
+  wc.setWindowOpenHandler(d => { if (isWeb(d.url)) wc.loadURL(d.url).catch(() => {}); return { action: 'deny' }; });
+  wc.on('will-navigate', (e, u) => { if (!isWeb(u)) e.preventDefault(); });
+  wc.on('page-title-updated', (_e, title) => { t.title = title; push(); });
+  wc.on('did-start-loading', () => { t.loading = true; push(); });
+  wc.on('did-stop-loading', () => { t.loading = false; push(); });
+  wc.on('did-navigate', (_e, u) => { t.url = u; push(); });
+  wc.on('enter-html-full-screen', () => { wc.executeJavaScript('document.exitFullscreen&&document.exitFullscreen()').catch(() => {}); });
+  wc.on('render-process-gone', (_e, d) => { if (d.reason !== 'clean-exit' && play.tiles.has(id)) setTimeout(() => { try { wc.reload(); } catch {} }, 800); });
+  tileDevice(t, false);
+  wc.loadURL(url).catch(() => {});
+}
+function destroyTile(t) {
+  if (t.attached) { try { win.contentView.removeChildView(t.view); } catch {} t.attached = false; }
+  play.tiles.delete(t.id);
+  try { t.view.webContents.close(); } catch {}
+}
+function clearPlay() { for (const t of [...play.tiles.values()]) destroyTile(t); play.profileId = null; }
 
 /* ---------- clearing data ---------- */
 async function clearProfile(pid, what, reload = true) {
@@ -246,7 +417,10 @@ async function clearProfile(pid, what, reload = true) {
     }
     if (what === 'logins' || what === 'everything') {
       await ses.clearStorageData(); await ses.clearAuthCache();
-      if (reload) for (const t of tabs.values()) if (t.profileId === pid) t.view.webContents.reload();
+      if (reload) {
+        for (const t of tabs.values()) if (t.profileId === pid) t.view.webContents.reload();
+        for (const t of play.tiles.values()) if (t.profileId === pid) t.view.webContents.reload();
+      }
     }
   } catch {}
 }
@@ -256,6 +430,7 @@ async function clearTarget(target, what, reload = true) {
 }
 async function deleteProfile(pid) {
   for (const t of [...tabs.values()].filter(t => t.profileId === pid)) destroyTab(t);
+  if (play.profileId === pid) clearPlay();
   await clearProfile(pid, 'everything', false);
   store.profiles = store.profiles.filter(p => p.id !== pid);
   delete store.history[pid]; delete activeTabByProfile[pid]; saveNow();
@@ -263,7 +438,56 @@ async function deleteProfile(pid) {
     activeProfileId = null; detach();
     if (store.profiles.length) selectProfile(store.profiles[0].id);
   }
-  push();
+  refreshViews(); push();
+}
+
+/* ---------- updates ---------- */
+let autoUpdater = null, notifiedFor = null;
+function setUpd(patch) { Object.assign(upd, patch); push(); }
+function notify(title, body) {
+  try { if (Notification.isSupported()) new Notification({ title, body, icon: path.join(__dirname, 'icon.png') }).show(); } catch {}
+}
+function announce(version, ready) {
+  if (notifiedFor === version + ready) return;
+  notifiedFor = version + ready;
+  notify('Tabnest update', ready ? `Version ${version} is ready. Open Tabnest and press "Restart to update".` : `Version ${version} is available.`);
+}
+// Plain GitHub check: used by portable builds, development runs, and when the auto-updater fails.
+async function githubCheck(manual) {
+  try {
+    const r = await net.fetch(`https://api.github.com/repos/${GH.owner}/${GH.repo}/releases/latest`, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Tabnest' } });
+    if (!r.ok) throw new Error('GitHub answered ' + r.status);
+    const j = await r.json(), v = String(j.tag_name || '').replace(/^v/i, '');
+    if (v && newerVersion(v, app.getVersion())) { setUpd({ state: 'available', version: v, error: null }); announce(v, false); }
+    else setUpd({ state: 'none', error: null });
+  } catch (err) { setUpd({ state: manual ? 'error' : 'idle', error: String(err && err.message || err) }); }
+}
+function checkUpdates(manual) {
+  if (autoUpdater) {
+    if (upd.state === 'downloading' || upd.state === 'ready') return;
+    setUpd({ state: 'checking', error: null });
+    autoUpdater.checkForUpdates().catch(() => githubCheck(manual));
+  } else githubCheck(manual);
+}
+function setupUpdater() {
+  const portable = !!process.env.PORTABLE_EXECUTABLE_DIR;
+  if (app.isPackaged && !portable) {
+    try {
+      autoUpdater = require('electron-updater').autoUpdater;
+      upd.auto = true;
+      autoUpdater.autoDownload = true;
+      autoUpdater.autoInstallOnAppQuit = true; // even if nobody presses the button, it installs when the app is closed
+      autoUpdater.on('update-available', info => { setUpd({ state: 'downloading', version: info.version, percent: 0 }); announce(info.version, false); });
+      autoUpdater.on('update-not-available', () => setUpd({ state: 'none' }));
+      autoUpdater.on('download-progress', p => setUpd({ state: 'downloading', percent: Math.round(p.percent || 0) }));
+      autoUpdater.on('update-downloaded', info => { setUpd({ state: 'ready', version: info.version, percent: 100 }); announce(info.version, true); });
+      autoUpdater.on('error', err => { logCrash('updater: ' + (err && err.message || err)); githubCheck(false); });
+    } catch (err) { logCrash('updater setup: ' + err); autoUpdater = null; }
+  }
+  if (app.isPackaged) {
+    setTimeout(() => checkUpdates(false), 5000);
+    setInterval(() => checkUpdates(false), 4 * 60 * 60 * 1000);
+  }
 }
 
 /* ---------- IPC (only the app's own UI may call these) ---------- */
@@ -271,33 +495,56 @@ const handle = (ch, fn) => ipcMain.handle(ch, (e, ...a) => {
   if (!win || e.sender !== win.webContents) throw new Error('Forbidden');
   return fn(...a);
 });
+const str = (v, n) => String(v == null ? '' : v).slice(0, n);
 handle('state:get', () => snapshot());
 handle('app:ready', () => { clearTimeout(uiReadyTimer); });
-handle('profile:create', (name, color, ua) => {
-  name = String(name || '').trim().slice(0, 24);
-  if (!name) return;
-  const p = { id: crypto.randomUUID(), name, color: COLOR_RE.test(color) ? color : '#7c8cff', ua: cleanUA(ua) };
-  store.profiles.push(p); saveNow(); selectProfile(p.id);
-});
-handle('profile:rename', (id, name) => {
-  const p = store.profiles.find(p => p.id === id); name = String(name || '').trim().slice(0, 24);
-  if (p && name) { p.name = name; saveNow(); push(); }
-});
-handle('profile:ua', (id, ua) => {
-  const p = store.profiles.find(p => p.id === id); if (!p) return;
-  p.ua = cleanUA(ua); saveNow();
-  getSession(id).setUserAgent(profileUA(id));
-  for (const t of tabs.values()) if (t.profileId === id) {
-    if (t.device === 'desktop') { t.view.webContents.setUserAgent(profileUA(id)); t.view.webContents.reload(); }
+handle('mode:set', m => { if (m === 'play' || m === 'browse') { mode = m; refreshViews(); push(); } });
+handle('ui:overlay', open => { overlayOpen = !!open; refreshViews(); });
+handle('ui:metrics', m => { const w = Number(m && m.sidebar); if (w >= 48 && w <= 400) { sidebarW = Math.round(w); layout(); } });
+handle('profile:save', (id, d) => {
+  d = d && typeof d === 'object' ? d : {};
+  const name = str(d.name, 24).trim();
+  if (!name) return 'name';
+  const srv = normalizeProxy(d.proxyServer);
+  if (srv === null) return 'proxy';
+  let p = id ? store.profiles.find(p => p.id === id) : null;
+  if (id && !p) return 'missing';
+  const isNew = !p;
+  if (isNew) p = { id: crypto.randomUUID(), proxy: null };
+  const before = JSON.stringify([p.ua, p.lang, p.proxy && p.proxy.server, p.proxy && p.proxy.user, p.proxy && p.proxy.pass]);
+  p.name = name;
+  p.color = COLOR_RE.test(d.color) ? d.color : '#7c8cff';
+  p.type = Object.hasOwn(PLATFORMS, d.type) ? d.type : 'other';
+  p.ua = cleanUA(d.ua); p.lang = cleanLang(d.lang); p.notes = str(d.notes, 200);
+  if (srv) {
+    const prev = p.proxy || {};
+    const user = str(d.proxyUser, 100);
+    p.proxy = { server: srv, user, pass: !user ? '' : d.proxyPass === undefined || d.proxyPass === null ? prev.pass || '' : encPass(str(d.proxyPass, 200)) };
+  } else p.proxy = null;
+  if (isNew) store.profiles.push(p);
+  saveNow();
+  if (isNew) { activeProfileId = p.id; mode = 'browse'; openTab(p.id, PLATFORMS[p.type] || null, { external: false }); }
+  else {
+    if (configured.has(p.id)) applyNetwork(p.id);
+    const after = JSON.stringify([p.ua, p.lang, p.proxy && p.proxy.server, p.proxy && p.proxy.user, p.proxy && p.proxy.pass]);
+    if (after !== before) {
+      for (const t of tabs.values()) if (t.profileId === p.id) {
+        if (t.device === 'desktop') t.view.webContents.setUserAgent(profileUA(p.id));
+        t.view.webContents.reload();
+      }
+      for (const t of play.tiles.values()) if (t.profileId === p.id) tileDevice(t, true);
+    }
+    push();
   }
-  push();
+  return 'ok';
 });
 handle('profile:select', id => selectProfile(id));
 handle('profile:delete', id => deleteProfile(id));
-handle('tab:new', url => openTab(activeProfileId, url ? normalize(url) : null));
+handle('tab:new', url => { const cur = tabs.get(activeTabByProfile[activeProfileId]); openTab(activeProfileId, url ? normalize(url) : null, { external: true, device: cur && cur.device }); });
 handle('tab:close', id => closeTab(id));
-handle('tab:select', id => { const t = tabs.get(id); if (t && t.profileId === activeProfileId) { activeTabByProfile[activeProfileId] = id; showTab(id); } });
+handle('tab:select', id => { const t = tabs.get(id); if (!t || t.profileId !== activeProfileId) return; if (t.win && !t.win.isDestroyed()) { if (t.win.isMinimized()) t.win.restore(); t.win.show(); t.win.focus(); } else showTab(id); });
 handle('tab:go', (id, input) => { const t = tabs.get(id), u = normalize(input); if (t && u) t.view.webContents.loadURL(u).catch(() => {}); });
+handle('tab:device', (id, m) => { const t = tabs.get(id); if (t && Object.hasOwn(DEVICES, m)) setDevice(t, m); });
 handle('nav', action => {
   const t = tabs.get(activeTabByProfile[activeProfileId]); if (!t) return;
   const wc = t.view.webContents;
@@ -306,28 +553,67 @@ handle('nav', action => {
   else if (action === 'reload') wc.reload();
 });
 handle('history:list', pid => (store.history[pid] || []).slice(0, 50));
-handle('clear', async (target, what) => {
-  if (['history', 'logins', 'everything'].includes(what)) await clearTarget(target, what);
+handle('clear', async (target, what) => { if (['history', 'logins', 'everything'].includes(what)) await clearTarget(target, what); });
+handle('clear:site', async id => {
+  const t = tabs.get(id);
+  if (!t || !isWeb(t.url)) return false;
+  const origin = new URL(t.url).origin, pid = t.profileId;
+  try { await getSession(pid).clearStorageData({ origin }); } catch {}
+  store.history[pid] = (store.history[pid] || []).filter(h => { try { return new URL(h.url).origin !== origin; } catch { return true; } });
+  saveNow(); t.view.webContents.reload();
+  return true;
 });
 handle('settings:set', (key, val) => {
   if (key === 'clearOnExit') { store.settings.clearOnExit = !!val; saveNow(); push(); }
   else if (key === 'gpu') { store.settings.gpu = !!val; try { fs.unlinkSync(GPU_FLAG); } catch {} saveNow(); push(); }
 });
-handle('ui:overlay', open => { overlayOpen = !!open; if (overlayOpen) detach(); else showTab(activeTabByProfile[activeProfileId]); });
-handle('player:add', url => {
-  const u = normalize(url);
-  if (!u || u.startsWith('https://duckduckgo.com/?q=') || store.playlist.includes(u) || store.playlist.length >= 100) return;
-  store.playlist.push(u); saveNow(); push();
+handle('update:check', () => checkUpdates(true));
+handle('update:install', () => { if (autoUpdater && upd.state === 'ready') autoUpdater.quitAndInstall(); });
+handle('update:open', () => shell.openExternal(RELEASES_URL));
+handle('play:add', (pid, urls) => {
+  if (!store.profiles.some(p => p.id === pid)) return { added: 0, error: 'account' };
+  if (play.tiles.size && play.profileId !== pid) return { added: 0, error: 'mismatch' };
+  play.profileId = pid;
+  let added = 0;
+  for (const raw of (Array.isArray(urls) ? urls : []).slice(0, PLAY_MAX)) {
+    if (play.tiles.size >= PLAY_MAX) break;
+    const u = normalize(str(raw, 2000));
+    if (!u || u.startsWith(SEARCH_PREFIX)) continue;
+    addTile(pid, u); added++;
+  }
+  if (!play.tiles.size) play.profileId = null;
+  push();
+  return { added, full: play.tiles.size >= PLAY_MAX };
 });
-handle('player:remove', i => { if (Number.isInteger(i)) { store.playlist.splice(i, 1); saveNow(); push(); } });
-handle('player:play', url => {
-  const u = normalize(url);
-  if (!u || !activeProfileId) return;
-  const t = [...tabs.values()].find(t => t.isPlayer && t.profileId === activeProfileId);
-  if (t) { t.view.webContents.loadURL(u).catch(() => {}); activeTabByProfile[activeProfileId] = t.id; showTab(t.id); return; }
-  openTab(activeProfileId, u);
-  const nt = tabs.get(activeTabByProfile[activeProfileId]);
-  if (nt) nt.isPlayer = true;
+handle('play:remove', id => { const t = play.tiles.get(id); if (t) { destroyTile(t); if (!play.tiles.size) play.profileId = null; push(); } });
+handle('play:clear', () => { clearPlay(); push(); });
+handle('play:layout', rects => {
+  if (!Array.isArray(rects)) return;
+  for (const r of rects) {
+    const t = r && play.tiles.get(r.id);
+    if (!t) continue;
+    const rect = { x: Math.round(+r.x) || 0, y: Math.round(+r.y) || 0, width: Math.max(0, Math.round(+r.w) || 0), height: Math.max(0, Math.round(+r.h) || 0) };
+    const resized = !t.rect || t.rect.width !== rect.width || t.rect.height !== rect.height;
+    t.rect = rect;
+    if (resized && play.mobile) tileDevice(t, false);
+  }
+  refreshViews();
+});
+handle('play:mobile', on => { play.mobile = !!on; for (const t of play.tiles.values()) tileDevice(t, true); push(); });
+handle('play:ctl', (action, ids) => {
+  const list = [...play.tiles.values()].filter(t => Array.isArray(ids) && ids.includes(t.id));
+  const run = body => `(()=>{const v=${VIDEO};if(v){${body}}})()`;
+  for (const t of list) {
+    const wc = t.view.webContents;
+    if (action === 'play') wc.executeJavaScript(run('v.play().catch(()=>{})')).catch(() => {});
+    else if (action === 'pause') wc.executeJavaScript(run('v.pause()')).catch(() => {});
+    else if (action === 'mute') { t.muted = true; wc.setAudioMuted(true); }
+    else if (action === 'unmute') { t.muted = false; wc.setAudioMuted(false); }
+    else if (action === 'next') sendKey(wc, 'Down');
+    else if (action === 'prev') sendKey(wc, 'Up');
+    else if (action === 'reload') wc.reload();
+  }
+  push();
 });
 handle('ext:add', async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Choose an unpacked extension folder', properties: ['openDirectory'] });
@@ -339,8 +625,19 @@ handle('ext:add', async () => {
   push(); return 'ok';
 });
 handle('ext:remove', p => { store.extensions = store.extensions.filter(x => x !== p); saveNow(); push(); });
-handle('tab:device', (id, mode) => { const t = tabs.get(id); if (t && Object.hasOwn(DEVICES, mode)) setDevice(t, mode); });
-handle('app:install-update', () => { if (updater) updater.quitAndInstall(); });
+
+// Toolbar of a separate tab window
+const twTab = e => [...tabs.values()].find(t => t.win && !t.win.isDestroyed() && t.win.webContents === e.sender);
+ipcMain.handle('tw:state', e => { const t = twTab(e); return t ? twState(t) : null; });
+ipcMain.handle('tw:go', (e, input) => { const t = twTab(e), u = normalize(input); if (t && u) t.view.webContents.loadURL(u).catch(() => {}); });
+ipcMain.handle('tw:nav', (e, action) => {
+  const t = twTab(e); if (!t) return;
+  const wc = t.view.webContents;
+  if (action === 'back') wc.navigationHistory.goBack();
+  else if (action === 'forward') wc.navigationHistory.goForward();
+  else if (action === 'reload') wc.reload();
+  else if (action === 'stop') wc.stop();
+});
 
 /* ---------- window / lifecycle ---------- */
 let loadTries = 0;
@@ -351,7 +648,7 @@ function showProblem(msg) {
   logCrash(info); clearTimeout(uiReadyTimer);
   if (!win || win.isDestroyed()) return;
   const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
-  win.webContents.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(`<body style="margin:0;padding:28px;background:#12141c;color:#e8eaf2;font:14px Segoe UI,sans-serif"><h2 style="color:#ff8d9b">Tabnest could not start</h2><pre style="white-space:pre-wrap;color:#8b90a8">${esc(info)}</pre><p>Please send a photo of this screen.</p></body>`)).catch(() => {});
+  win.webContents.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(`<body style="margin:0;padding:28px;background:#0b0f17;color:#e7ecf5;font:14px Segoe UI,sans-serif"><h2 style="color:#ff8d9b">Tabnest could not start</h2><pre style="white-space:pre-wrap;color:#8a96ad">${esc(info)}</pre><p>Please send a photo of this screen.</p></body>`)).catch(() => {});
 }
 function loadUI() {
   const file = path.join(UI_DIR, 'index.html');
@@ -360,11 +657,14 @@ function loadUI() {
 }
 function createWindow() {
   win = new BrowserWindow({
-    width: 1360, height: 860, minWidth: 980, minHeight: 600, backgroundColor: '#12141c', title: 'Tabnest', icon: path.join(__dirname, 'icon.png'),
+    width: 1360, height: 860, minWidth: 720, minHeight: 560, backgroundColor: '#0b0f17', title: 'Tabnest', icon: path.join(__dirname, 'icon.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true }
   });
-  win.on('resize', layout);
-  win.webContents.on('render-process-gone', (_e, d) => { logCrash('window render-process-gone: ' + d.reason); if (!win.isDestroyed()) win.reload(); });
+  win.on('resize', () => { layout(); });
+  win.on('closed', () => { win = null; app.quit(); });
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (e, u) => { if (!u.startsWith('file:')) e.preventDefault(); });
+  win.webContents.on('render-process-gone', (_e, d) => { logCrash('window render-process-gone: ' + d.reason); if (win && !win.isDestroyed()) win.reload(); });
   win.webContents.on('did-finish-load', () => { uiLoaded = true; logCrash('window loaded'); });
   win.webContents.on('preload-error', (_e, p, err) => logCrash('preload-error: ' + (err && err.stack || err)));
   win.webContents.on('console-message', (_e, level, msg, line, src) => { if (level >= 2) logCrash(`renderer error: ${msg} (${src}:${line})`); });
@@ -377,26 +677,22 @@ function createWindow() {
     if (++loadTries <= 3) setTimeout(() => { if (win && !win.isDestroyed()) loadUI(); }, 1000);
     else showProblem(`The window failed to load (${desc}).`);
   });
-  shortcuts(win.webContents);
+  shortcuts(win.webContents, null);
   win.webContents.once('did-finish-load', () => store.profiles.length ? selectProfile(store.profiles[0].id) : push());
   watchFirstPaint();
   loadUI();
-}
-function setupUpdater() {
-  if (!app.isPackaged) return;
-  try {
-    const { autoUpdater } = require('electron-updater');
-    updater = autoUpdater;
-    autoUpdater.on('update-downloaded', info => { updateVersion = info.version; push(); });
-    const check = () => autoUpdater.checkForUpdates().catch(() => {});
-    check(); setInterval(check, 4 * 60 * 60 * 1000);
-  } catch {}
 }
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
   app.on('web-contents-created', (_e, c) => c.on('will-attach-webview', e => e.preventDefault()));
+  // Proxy sign-in: answered from the account's own (encrypted) proxy credentials.
+  app.on('login', (e, _wc, _req, info, cb) => {
+    if (!info.isProxy) return;
+    const p = store.profiles.find(p => p.proxy && p.proxy.user && p.proxy.server.includes(info.host));
+    if (p) { e.preventDefault(); cb(p.proxy.user, decPass(p.proxy.pass)); }
+  });
   app.on('window-all-closed', () => app.quit());
   app.on('before-quit', async e => {
     if (quitting || !store.settings.clearOnExit) { saveNow(); return; }

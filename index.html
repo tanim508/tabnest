@@ -2,40 +2,62 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; img-src 'self' data: https: http:; script-src 'self'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; img-src 'self' data: https: http:; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Tabnest</title>
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-<aside class="side">
-  <div class="brand">Tabnest</div>
-  <div class="label">Accounts</div>
-  <div id="profiles"></div>
-  <button id="addProfile" class="btn ghost">Add account</button>
-  <div class="label">Quick open</div>
+<aside class="side" id="side">
+  <div class="brand">
+    <img class="logo" src="icon.png" alt="">
+    <span class="bname">Tabnest</span>
+    <button class="icon sm" id="collapse" title="Collapse sidebar"></button>
+  </div>
+  <div class="sect"><span class="label">Accounts</span><button class="newbtn" id="addProfile" title="New account"></button></div>
+  <div id="profiles" class="plist"></div>
+  <div class="label tight">Quick open</div>
   <div id="quick" class="quick"></div>
-  <div class="label">Player</div>
-  <div class="row"><input id="plIn" class="text sm" placeholder="Paste video link"><button class="btn" id="plAdd">Add</button></div>
-  <div id="playlist" class="pl"></div>
+  <div class="label tight">Tools</div>
+  <button class="navitem" id="navPlay" title="Play many videos at once"></button>
   <div class="grow"></div>
   <div id="update" class="update hidden"></div>
-  <button id="ext" class="btn">Extensions</button>
-  <button id="privacy" class="btn">Privacy and data</button>
-  <div id="version" class="version"></div>
+  <div class="foot">
+    <button class="icon" id="settings" title="Settings"></button>
+    <span id="version" class="version"></span>
+  </div>
 </aside>
 <main>
-  <div class="tabstrip" id="tabs"></div>
-  <div class="toolbar">
-    <button class="icon" id="back" title="Back">&#8592;</button>
-    <button class="icon" id="forward" title="Forward">&#8594;</button>
-    <button class="icon" id="reload" title="Reload">&#8635;</button>
-    <input id="url" class="url" placeholder="Search or type a web address" spellcheck="false">
-    <select id="device" class="dev" title="View as"><option value="desktop">Desktop</option><option value="android">Android phone</option><option value="iphone">iPhone</option></select>
-    <button class="btn" id="quickClear" title="Clear history and cache for this profile">Clear history</button>
-  </div>
-  <div id="empty" class="empty"></div>
+  <section id="browse" class="view">
+    <div class="tabstrip" id="tabs"></div>
+    <div class="toolbar">
+      <button class="icon" id="back" title="Back"></button>
+      <button class="icon" id="forward" title="Forward"></button>
+      <button class="icon" id="reload" title="Reload"></button>
+      <div class="urlwrap"><span id="lock" class="lock"></span><input id="url" class="url" placeholder="Search or type a web address" spellcheck="false" autocomplete="off"></div>
+      <select id="device" class="dev" title="View as"><option value="desktop">Desktop</option><option value="android">Android phone</option><option value="iphone">iPhone</option></select>
+      <button class="btn" id="quickClear" title="Clear history, cache or logins of this account"></button>
+    </div>
+    <div id="empty" class="empty"></div>
+  </section>
+  <section id="play" class="view hidden">
+    <div class="playbar" id="playbar">
+      <select id="playAcc" class="dev" title="Account used for these videos"></select>
+      <div class="seg" id="playTarget" title="Which videos the buttons control">
+        <button data-t="all">All</button><button data-t="sel">Selected <b id="selCount">0</b></button>
+      </div>
+      <div class="pgroup" id="playCtl"></div>
+      <label class="chk"><input type="checkbox" id="playMobile"> Mobile view</label>
+      <span class="grow"></span>
+      <span id="playCount" class="count"></span>
+      <button class="btn primary" id="playAdd"></button>
+      <button class="btn danger" id="playClear"></button>
+    </div>
+    <div class="stage" id="stage"></div>
+  </section>
 </main>
 <div id="modal" class="modal hidden"></div>
+<div id="confirm" class="modal top hidden"></div>
 <script src="renderer.js"></script>
 </body>
 </html>

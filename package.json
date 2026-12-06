@@ -1,8 +1,8 @@
 {
   "name": "tabnest",
   "productName": "Tabnest",
-  "version": "1.1.3",
-  "description": "Multi-profile desktop browser with isolated logins and one-click history clearing",
+  "version": "1.1.4",
+  "description": "Multi-account desktop browser with isolated logins, per-account user agent and proxy, one-click clearing and a multi-video Play grid",
   "main": "main.js",
   "author": "tanim508",
   "license": "MIT",

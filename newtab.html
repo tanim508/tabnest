@@ -1,12 +1,21 @@
-<!doctype html><meta charset="utf-8"><title>New tab</title>
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src file: data:; form-action https://duckduckgo.com">
+<title>New tab</title>
 <style>
-body{margin:0;height:100vh;display:grid;place-content:center;gap:28px;justify-items:center;background:#12141c;color:#e8eaf2;font:15px "Segoe UI Variable","Segoe UI",system-ui,sans-serif}
-form{width:min(560px,86vw)}
-input{width:100%;box-sizing:border-box;padding:14px 18px;border-radius:14px;border:1px solid #2a2e3d;background:#1a1d28;color:inherit;font:inherit;outline:none}
-input:focus{border-color:#7c8cff}
-nav{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
-a{color:inherit;text-decoration:none;padding:10px 16px;border-radius:12px;background:#1a1d28;border:1px solid #2a2e3d;transition:.15s}
-a:hover{background:#242838;transform:translateY(-2px)}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-content:center;gap:26px;justify-items:center;padding:24px;color:#e7ecf5;font:15px "Segoe UI Variable","Segoe UI",system-ui,sans-serif;
+background:radial-gradient(900px 500px at 50% -10%,rgba(99,132,255,.22),transparent 60%),radial-gradient(700px 400px at 90% 110%,rgba(79,209,197,.12),transparent 60%),#0b0f17}
+img{width:64px;height:64px;border-radius:16px;animation:rise .5s ease-out both}
+form{width:min(580px,88vw);animation:rise .5s .05s ease-out both}
+input{width:100%;padding:15px 20px;border-radius:999px;border:1px solid #243047;background:rgba(20,26,40,.85);color:inherit;font:inherit;outline:none;transition:border-color .15s,box-shadow .15s}
+input:focus{border-color:#6f8cff;box-shadow:0 0 0 4px rgba(111,140,255,.16)}
+nav{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;animation:rise .5s .1s ease-out both}
+a{color:inherit;text-decoration:none;padding:10px 18px;border-radius:12px;background:rgba(24,32,48,.8);border:1px solid #243047;transition:transform .15s,background .15s,border-color .15s}
+a:hover{background:#1f2a40;border-color:#3a4b6e;transform:translateY(-2px)}
+@keyframes rise{from{opacity:0;transform:translateY(8px)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
-<form action="https://duckduckgo.com/" method="get"><input name="q" placeholder="Search or type a web address" autofocus></form>
+<img src="icon.png" alt="">
+<form action="https://duckduckgo.com/" method="get"><input name="q" placeholder="Search or type a web address" autofocus autocomplete="off"></form>
 <nav><a href="https://www.youtube.com/">YouTube</a><a href="https://www.tiktok.com/">TikTok</a><a href="https://www.instagram.com/">Instagram</a><a href="https://www.facebook.com/">Facebook</a><a href="https://x.com/">X</a><a href="https://www.linkedin.com/">LinkedIn</a></nav>
