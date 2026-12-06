@@ -9,11 +9,17 @@
 <body>
 <aside class="side">
   <div class="brand">Tabnest</div>
-  <div class="label">Profiles</div>
+  <div class="label">Accounts</div>
   <div id="profiles"></div>
-  <button id="addProfile" class="btn ghost">New profile</button>
+  <button id="addProfile" class="btn ghost">Add account</button>
+  <div class="label">Quick open</div>
+  <div id="quick" class="quick"></div>
+  <div class="label">Player</div>
+  <div class="row"><input id="plIn" class="text sm" placeholder="Paste video link"><button class="btn" id="plAdd">Add</button></div>
+  <div id="playlist" class="pl"></div>
   <div class="grow"></div>
   <div id="update" class="update hidden"></div>
+  <button id="ext" class="btn">Extensions</button>
   <button id="privacy" class="btn">Privacy and data</button>
   <div id="version" class="version"></div>
 </aside>
@@ -24,6 +30,7 @@
     <button class="icon" id="forward" title="Forward">&#8594;</button>
     <button class="icon" id="reload" title="Reload">&#8635;</button>
     <input id="url" class="url" placeholder="Search or type a web address" spellcheck="false">
+    <select id="device" class="dev" title="View as"><option value="desktop">Desktop</option><option value="android">Android phone</option><option value="iphone">iPhone</option></select>
     <button class="btn" id="quickClear" title="Clear history and cache for this profile">Clear history</button>
   </div>
   <div id="empty" class="empty"></div>

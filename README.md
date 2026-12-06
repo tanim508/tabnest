@@ -46,3 +46,13 @@ Auto-update and download links work for anyone only when the repository (or a se
 Each Release contains two files:
 - `Tabnest-Setup-x.y.z.exe`: installer. Installs the app, adds a shortcut, updates itself.
 - `Tabnest-Portable-x.y.z.exe`: one file, no install. Double-click to run. Does not auto-update.
+
+## Crash recovery
+GPU acceleration stays on. If the window, a tab or the graphics process crashes or hangs, Tabnest reloads it automatically. Errors are written to `crash.log` in the data folder (`%APPDATA%\Tabnest`).
+
+## New in 1.1.0
+- Quick open buttons for Facebook, Instagram, TikTok, X and YouTube (they open inside the active account).
+- Player: paste a video link, press Add to save it, press the play button to watch it in the app.
+- Extensions: add an unpacked Chrome extension folder. Only extensions that work inside web pages are supported.
+- User agent per account: set it when you add an account (or later from the account's ⋯ menu). Every tab of that account runs under it, so a login made there stays in that account. Templates for Chrome, Edge, Firefox, Safari, Android and iPhone are included, or paste your own. Empty means the normal browser user agent.
+- Profiles are now called Accounts. Removing an account deletes its login and data.

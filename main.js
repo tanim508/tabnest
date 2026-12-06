@@ -1,16 +1,39 @@
 'use strict';
-const { app, BrowserWindow, WebContentsView, ipcMain, session, Menu } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, session, Menu, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 
+/* ---------- crash recovery (GPU acceleration stays on) ---------- */
+const logCrash = err => { try { fs.appendFileSync(path.join(app.getPath('userData'), 'crash.log'), `[${new Date().toISOString()}] ${err && err.stack || err}\n`); } catch {} };
+process.on('uncaughtException', logCrash);
+process.on('unhandledRejection', logCrash);
+// Chromium restarts a crashed GPU process by itself; reload everything so no view stays black.
+app.on('child-process-gone', (_e, d) => {
+  logCrash(`child-process-gone: ${d.type} ${d.reason}`);
+  if (d.type === 'GPU' && d.reason !== 'clean-exit') setTimeout(reloadAll, 1000);
+});
+function reloadAll() {
+  try { if (win && !win.isDestroyed()) win.webContents.reload(); } catch {}
+  for (const t of tabs.values()) { try { t.view.webContents.reload(); } catch {} }
+}
+
 const SIDEBAR_W = 240, TOP_H = 92;
 const NEWTAB = path.join(__dirname, 'renderer', 'newtab.html');
+const CHROME_V = process.versions.chrome.split('.')[0];
+const DEVICES = {
+  desktop: null,
+  android: { ua: `Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${CHROME_V}.0.0.0 Mobile Safari/537.36`, w: 412, h: 915, dpr: 2.6 },
+  iphone: { ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1', w: 390, h: 844, dpr: 3 }
+};
+const DEFAULT_UA = app.userAgentFallback.replace(/\s(?:Electron|tabnest)\/[\d.]+/gi, '');
+const cleanUA = u => String(u || '').replace(/\s+/g, ' ').trim().slice(0, 500);
+const profileUA = pid => { const p = store.profiles.find(p => p.id === pid); return (p && p.ua) || DEFAULT_UA; };
 const COLOR_RE = /^#[0-9a-f]{6}$/i;
 
 let win = null, shownTab = null, overlayOpen = false, htmlFullscreen = false;
 let quitting = false, updater = null, updateVersion = null, saveTimer = null, activeProfileId = null;
-let store = { profiles: [], settings: { clearOnExit: false }, history: {} };
+let store = { profiles: [], settings: { clearOnExit: false }, history: {}, playlist: [], extensions: [] };
 const tabs = new Map();
 const activeTabByProfile = {};
 const configured = new Set();
@@ -23,6 +46,8 @@ function loadStore() {
     store.profiles = Array.isArray(d.profiles) ? d.profiles : [];
     store.settings.clearOnExit = !!(d.settings && d.settings.clearOnExit);
     store.history = d.history && typeof d.history === 'object' ? d.history : {};
+    store.playlist = Array.isArray(d.playlist) ? d.playlist.filter(isWeb).slice(0, 100) : [];
+    store.extensions = Array.isArray(d.extensions) ? d.extensions.filter(p => typeof p === 'string') : [];
   } catch {}
 }
 function saveNow() { try { fs.writeFileSync(storeFile(), JSON.stringify(store)); } catch {} }
@@ -43,7 +68,8 @@ function getSession(pid) {
   if (!configured.has(pid)) {
     configured.add(pid);
     // Present as plain Chromium so sign-in pages treat it like a normal browser.
-    ses.setUserAgent(ses.getUserAgent().replace(/\s(?:Electron|tabnest)\/[\d.]+/gi, ''));
+    ses.setUserAgent(profileUA(pid)); // the account's own user agent, or plain Chromium
+    for (const p of store.extensions) ses.loadExtension(p, { allowFileAccess: true }).catch(() => {});
     ses.setPermissionRequestHandler((_wc, perm, cb) => cb(['fullscreen', 'clipboard-sanitized-write'].includes(perm)));
   }
   return ses;
@@ -64,11 +90,11 @@ function snapshot() {
   const mine = [...tabs.values()].filter(t => t.profileId === activeProfileId);
   return {
     version: app.getVersion(),
-    profiles: store.profiles, counts, settings: store.settings, updateVersion,
+    profiles: store.profiles, playlist: store.playlist, extensions: store.extensions, counts, settings: store.settings, updateVersion,
     activeProfileId, activeTabId: activeTabByProfile[activeProfileId] || null,
     tabs: mine.map(t => {
       const h = t.view.webContents.navigationHistory;
-      return { id: t.id, title: t.title, favicon: t.favicon, loading: t.loading,
+      return { id: t.id, device: t.device, title: t.title, favicon: t.favicon, loading: t.loading,
         url: t.url.startsWith('file:') ? '' : t.url, canBack: h.canGoBack(), canForward: h.canGoForward() };
     })
   };
@@ -102,13 +128,24 @@ function shortcuts(wc) {
     else if (k === 'l') { e.preventDefault(); win.webContents.focus(); win.webContents.send('focus-url'); }
   });
 }
+function setDevice(tab, mode) {
+  const wc = tab.view.webContents, d = DEVICES[mode];
+  tab.device = mode;
+  if (!d) { wc.disableDeviceEmulation(); wc.setUserAgent(profileUA(tab.profileId)); }
+  else {
+    wc.setUserAgent(d.ua);
+    wc.enableDeviceEmulation({ screenPosition: 'mobile', screenSize: { width: d.w, height: d.h }, viewPosition: { x: 0, y: 0 }, deviceScaleFactor: d.dpr, viewSize: { width: d.w, height: d.h }, scale: 1 });
+  }
+  wc.reload();
+}
 function openTab(pid, url) {
   if (!store.profiles.find(p => p.id === pid)) return;
   const id = crypto.randomUUID();
   const view = new WebContentsView({ webPreferences: { session: getSession(pid), contextIsolation: true, nodeIntegration: false, sandbox: true } });
-  const tab = { id, profileId: pid, view, title: 'New tab', url: '', favicon: '', loading: false };
+  const tab = { id, profileId: pid, view, title: 'New tab', url: '', favicon: '', loading: false, device: 'desktop' };
   tabs.set(id, tab);
   const wc = view.webContents;
+  wc.setUserAgent(profileUA(pid)); // every tab of this account runs under its user agent
   wc.setWindowOpenHandler(d => {
     if (d.disposition === 'new-window' && d.features) // login pop-ups keep their opener
       return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true } };
@@ -129,6 +166,11 @@ function openTab(pid, url) {
   wc.on('did-navigate-in-page', (_e, u, main) => { if (main) { tab.url = u; push(); } });
   wc.on('enter-html-full-screen', () => { htmlFullscreen = true; win.setFullScreen(true); layout(); });
   wc.on('leave-html-full-screen', () => { htmlFullscreen = false; win.setFullScreen(false); layout(); });
+  wc.on('render-process-gone', (_e, d) => { // a crashed tab comes back by itself
+    logCrash('tab render-process-gone: ' + d.reason);
+    if (d.reason !== 'clean-exit' && tabs.has(id)) setTimeout(() => { try { wc.reload(); } catch {} }, 500);
+  });
+  wc.on('unresponsive', () => setTimeout(() => { try { if (tabs.has(id) && wc.isCrashed()) wc.reload(); } catch {} }, 8000));
   shortcuts(wc);
   if (url && isWeb(url)) wc.loadURL(url).catch(() => {}); else wc.loadFile(NEWTAB);
   if (pid === activeProfileId) { activeTabByProfile[pid] = id; showTab(id); }
@@ -198,15 +240,24 @@ const handle = (ch, fn) => ipcMain.handle(ch, (e, ...a) => {
   return fn(...a);
 });
 handle('state:get', () => snapshot());
-handle('profile:create', (name, color) => {
+handle('profile:create', (name, color, ua) => {
   name = String(name || '').trim().slice(0, 24);
   if (!name) return;
-  const p = { id: crypto.randomUUID(), name, color: COLOR_RE.test(color) ? color : '#7c8cff' };
+  const p = { id: crypto.randomUUID(), name, color: COLOR_RE.test(color) ? color : '#7c8cff', ua: cleanUA(ua) };
   store.profiles.push(p); saveNow(); selectProfile(p.id);
 });
 handle('profile:rename', (id, name) => {
   const p = store.profiles.find(p => p.id === id); name = String(name || '').trim().slice(0, 24);
   if (p && name) { p.name = name; saveNow(); push(); }
+});
+handle('profile:ua', (id, ua) => {
+  const p = store.profiles.find(p => p.id === id); if (!p) return;
+  p.ua = cleanUA(ua); saveNow();
+  getSession(id).setUserAgent(profileUA(id));
+  for (const t of tabs.values()) if (t.profileId === id) {
+    if (t.device === 'desktop') { t.view.webContents.setUserAgent(profileUA(id)); t.view.webContents.reload(); }
+  }
+  push();
 });
 handle('profile:select', id => selectProfile(id));
 handle('profile:delete', id => deleteProfile(id));
@@ -227,6 +278,32 @@ handle('clear', async (target, what) => {
 });
 handle('settings:set', (key, val) => { if (key === 'clearOnExit') { store.settings.clearOnExit = !!val; saveNow(); push(); } });
 handle('ui:overlay', open => { overlayOpen = !!open; if (overlayOpen) detach(); else showTab(activeTabByProfile[activeProfileId]); });
+handle('player:add', url => {
+  const u = normalize(url);
+  if (!u || u.startsWith('https://duckduckgo.com/?q=') || store.playlist.includes(u) || store.playlist.length >= 100) return;
+  store.playlist.push(u); saveNow(); push();
+});
+handle('player:remove', i => { if (Number.isInteger(i)) { store.playlist.splice(i, 1); saveNow(); push(); } });
+handle('player:play', url => {
+  const u = normalize(url);
+  if (!u || !activeProfileId) return;
+  const t = [...tabs.values()].find(t => t.isPlayer && t.profileId === activeProfileId);
+  if (t) { t.view.webContents.loadURL(u).catch(() => {}); activeTabByProfile[activeProfileId] = t.id; showTab(t.id); return; }
+  openTab(activeProfileId, u);
+  const nt = tabs.get(activeTabByProfile[activeProfileId]);
+  if (nt) nt.isPlayer = true;
+});
+handle('ext:add', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Choose an unpacked extension folder', properties: ['openDirectory'] });
+  if (r.canceled || !r.filePaths[0]) return '';
+  const p = r.filePaths[0];
+  if (!fs.existsSync(path.join(p, 'manifest.json')) || store.extensions.includes(p)) return 'invalid';
+  store.extensions.push(p); saveNow();
+  for (const id of configured) session.fromPartition(`persist:profile-${id}`).loadExtension(p, { allowFileAccess: true }).catch(() => {});
+  push(); return 'ok';
+});
+handle('ext:remove', p => { store.extensions = store.extensions.filter(x => x !== p); saveNow(); push(); });
+handle('tab:device', (id, mode) => { const t = tabs.get(id); if (t && Object.hasOwn(DEVICES, mode)) setDevice(t, mode); });
 handle('app:install-update', () => { if (updater) updater.quitAndInstall(); });
 
 /* ---------- window / lifecycle ---------- */
@@ -236,6 +313,15 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true }
   });
   win.on('resize', layout);
+  win.webContents.on('render-process-gone', (_e, d) => { logCrash('window render-process-gone: ' + d.reason); if (!win.isDestroyed()) win.reload(); });
+  let hangTimer = null;
+  win.on('unresponsive', () => { hangTimer = setTimeout(() => { if (win && !win.isDestroyed()) win.webContents.reload(); }, 8000); });
+  win.on('responsive', () => clearTimeout(hangTimer));
+  win.webContents.on('did-fail-load', (_e, code, desc, _u, isMain) => {
+    if (!isMain || code === -3) return;
+    logCrash(`window did-fail-load: ${code} ${desc}`);
+    setTimeout(() => { if (win && !win.isDestroyed()) win.loadFile(path.join(__dirname, 'renderer', 'index.html')); }, 1000);
+  });
   shortcuts(win.webContents);
   win.webContents.once('did-finish-load', () => store.profiles.length ? selectProfile(store.profiles[0].id) : push());
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));

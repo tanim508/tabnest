@@ -38,30 +38,51 @@ async function clearData(target, what, done) {
   toast(done);
 }
 
+const UA_TEMPLATES = [
+  ['Chrome (Windows)', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'],
+  ['Edge (Windows)', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0'],
+  ['Firefox (Windows)', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0'],
+  ['Safari (macOS)', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15'],
+  ['Chrome (Linux)', 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'],
+  ['Chrome (Android)', 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36'],
+  ['Safari (iPhone)', 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1']
+];
+// Template picker + free text box. Empty text = normal browser user agent.
+function uaField(initial) {
+  const str = h('input', { class: 'text', placeholder: 'Default (normal browser). Or paste a user agent', spellcheck: 'false', value: initial || '' });
+  const tpl = h('select', {}, h('option', { value: '' }, 'Pick a template...'), ...UA_TEMPLATES.map(([n], i) => h('option', { value: i }, n)));
+  tpl.addEventListener('change', () => { const t = UA_TEMPLATES[tpl.value]; if (t) str.value = t[1]; });
+  return { nodes: [h('label', {}, 'User agent'), tpl, str], get: () => str.value.trim() };
+}
+
 function newProfileModal() {
   let color = COLORS[S.profiles.length % COLORS.length];
   const input = h('input', { class: 'text', placeholder: 'Profile name', maxlength: '24' });
   const sw = h('div', { class: 'swatches' });
   const draw = () => sw.replaceChildren(...COLORS.map(c => h('button', { class: 'sw' + (c === color ? ' on' : ''), style: `background:${c}`, title: c, onclick: () => { color = c; draw(); } })));
   draw();
-  const create = async () => { const n = input.value.trim(); if (!n) return input.focus(); await api.invoke('profile:create', n, color); closeModal(); };
+  const ua = uaField('');
+  const create = async () => { const n = input.value.trim(); if (!n) return input.focus(); await api.invoke('profile:create', n, color, ua.get()); closeModal(); };
   input.addEventListener('keydown', e => { if (e.key === 'Enter') create(); });
-  openModal('New profile', h('div', { class: 'stack' },
-    h('label', {}, 'Name'), input, h('label', {}, 'Colour'), sw,
-    h('p', { class: 'hint' }, 'Each profile keeps its own logins, cookies and site data, separate from every other profile.'),
-    h('button', { class: 'btn primary', onclick: create }, 'Create profile')));
+  openModal('Add account', h('div', { class: 'stack' },
+    h('label', {}, 'Name'), input, h('label', {}, 'Colour'), sw, ...ua.nodes,
+    h('p', { class: 'hint' }, 'Every tab of this account runs under this user agent. Each profile keeps its own logins, cookies and site data, separate from every other profile.'),
+    h('button', { class: 'btn primary', onclick: create }, 'Add account')));
   setTimeout(() => input.focus(), 40);
 }
 
 function profileModal(p) {
   const input = h('input', { class: 'text', value: p.name, maxlength: '24' });
-  const save = async () => { await api.invoke('profile:rename', p.id, input.value); closeModal(); };
+  const ua = uaField(p.ua);
+  const save = async () => { await api.invoke('profile:rename', p.id, input.value); if (ua.get() !== (p.ua || '')) await api.invoke('profile:ua', p.id, ua.get()); closeModal(); };
   input.addEventListener('keydown', e => { if (e.key === 'Enter') save(); });
   openModal(p.name, h('div', { class: 'stack' },
-    h('label', {}, 'Name'), h('div', { class: 'row' }, input, h('button', { class: 'btn', onclick: save }, 'Save')),
+    h('label', {}, 'Name'), input, ...ua.nodes,
+    h('p', { class: 'hint' }, 'Changing the user agent reloads this account\'s tabs.'),
+    h('button', { class: 'btn primary', onclick: save }, 'Save'),
     h('button', { class: 'btn', onclick: async () => { await clearData(p.id, 'history', 'History cleared'); closeModal(); } }, 'Clear history and cache'),
     h('button', { class: 'btn', onclick: async () => { if (confirm('Sign out of every site in this profile?')) { await clearData(p.id, 'logins', 'Signed out'); closeModal(); } } }, 'Sign out of all sites'),
-    h('button', { class: 'btn danger', onclick: async () => { if (confirm(`Delete "${p.name}" and all its data?`)) { await api.invoke('profile:delete', p.id); closeModal(); } } }, 'Delete profile')));
+    h('button', { class: 'btn danger', onclick: async () => { if (confirm(`Delete "${p.name}" and all its data?`)) { await api.invoke('profile:delete', p.id); closeModal(); } } }, 'Remove account')));
 }
 
 async function privacyModal() {
@@ -80,6 +101,18 @@ async function privacyModal() {
     h('p', { class: 'hint' }, 'Data stays on this computer. Websites you sign in to still keep their own records on their servers.'),
     hist.length ? h('label', {}, 'Recent history') : null,
     hist.length ? h('div', { class: 'hist' }, hist.slice(0, 30).map(i => h('button', { title: i.url, onclick: async () => { closeModal(); await api.invoke('tab:new', i.url); } }, i.title))) : null));
+}
+
+const SITES = [['Facebook', 'https://www.facebook.com/'], ['Instagram', 'https://www.instagram.com/'], ['TikTok', 'https://www.tiktok.com/'], ['X', 'https://x.com/'], ['YouTube', 'https://www.youtube.com/']];
+
+function extModal() {
+  openModal('Extensions', h('div', { class: 'stack' },
+    h('p', { class: 'hint' }, 'Add an unpacked Chrome extension folder (it must contain manifest.json). Toolbar buttons and popups are not supported, only extensions that work inside pages. Restart after removing one.'),
+    ...S.extensions.map(p => h('div', { class: 'row' }, h('span', { class: 'pname hint', title: p }, p), h('button', { class: 'btn', onclick: async () => { await api.invoke('ext:remove', p); closeModal(); } }, 'Remove'))),
+    h('button', { class: 'btn primary', onclick: async () => {
+      const r = await api.invoke('ext:add'); closeModal();
+      if (r) toast(r === 'ok' ? 'Extension added. Reload your tabs.' : 'Not a valid extension folder');
+    } }, 'Add extension folder')));
 }
 
 /* ---------- render ---------- */
@@ -105,12 +138,18 @@ function render() {
   $('#forward').disabled = !cur || !cur.canForward;
   $('#reload').disabled = !cur;
   $('#quickClear').disabled = !p;
+  $('#device').disabled = !cur;
+  $('#device').value = cur ? cur.device : 'desktop';
   const url = $('#url');
   if (document.activeElement !== url) url.value = cur ? cur.url : '';
 
   const empty = $('#empty');
   empty.classList.toggle('hidden', !!cur);
-  if (!cur) empty.replaceChildren(h('h2', {}, 'Create your first profile'), h('p', { class: 'hint' }, 'A profile is a separate browser identity with its own logins.'), h('button', { class: 'btn primary', onclick: newProfileModal }, 'New profile'));
+  if (!cur) empty.replaceChildren(h('h2', {}, 'Add your first account'), h('p', { class: 'hint' }, 'A profile is a separate browser identity with its own logins.'), h('button', { class: 'btn primary', onclick: newProfileModal }, 'Add account'));
+
+  $('#playlist').replaceChildren(...S.playlist.map((u, i) => h('div', { class: 'pli' },
+    h('button', { class: 'play', title: u, onclick: () => api.invoke('player:play', u) }, '\u25B6 ' + u.replace(/^https?:\/\/(www\.)?/, '')),
+    h('button', { class: 'more', title: 'Remove', onclick: () => api.invoke('player:remove', i) }, '\u2715'))));
 
   const up = $('#update');
   up.classList.toggle('hidden', !S.updateVersion);
@@ -120,6 +159,11 @@ function render() {
 /* ---------- wiring ---------- */
 $('#addProfile').onclick = newProfileModal;
 $('#privacy').onclick = privacyModal;
+$('#ext').onclick = extModal;
+$('#device').onchange = e => S.activeTabId && api.invoke('tab:device', S.activeTabId, e.target.value);
+$('#quick').replaceChildren(...SITES.map(([n, u]) => h('button', { class: 'btn', onclick: () => api.invoke('tab:new', u) }, n)));
+$('#plAdd').onclick = async () => { const i = $('#plIn'); if (!i.value.trim()) return; await api.invoke('player:add', i.value); i.value = ''; };
+$('#plIn').addEventListener('keydown', e => { if (e.key === 'Enter') $('#plAdd').click(); });
 $('#back').onclick = () => api.invoke('nav', 'back');
 $('#forward').onclick = () => api.invoke('nav', 'forward');
 $('#reload').onclick = () => api.invoke('nav', 'reload');
@@ -130,4 +174,9 @@ $('#url').addEventListener('keydown', e => {
 $('#url').addEventListener('focus', e => e.target.select());
 api.on('state', s => { S = s; render(); });
 api.on('focus-url', () => $('#url').focus());
-api.invoke('state:get').then(s => { S = s; render(); });
+api.invoke('state:get').then(s => { S = s; render(); }).catch(err => {
+  const d = document.createElement('pre');
+  d.style.cssText = 'position:fixed;inset:0;margin:0;padding:24px;background:#12141c;color:#ff8d9b;white-space:pre-wrap;z-index:99';
+  d.textContent = 'Tabnest could not start:\n' + (err && err.message || err);
+  document.body.append(d);
+});
