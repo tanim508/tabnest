@@ -282,10 +282,10 @@ body.cp{display:flex;flex-direction:column;gap:10px;padding:12px;height:100vh;bo
 .cprow.off{opacity:.5}
 
 /* ---- brand logos, preview tiles, enlarged video ---- */
-.brand{display:inline-grid;place-items:center;overflow:hidden;flex:none;box-shadow:0 6px 18px rgba(0,0,0,.35)}
-.brand svg{display:block}
+.bicon{display:inline-grid;place-items:center;overflow:hidden;flex:none;box-shadow:0 6px 18px rgba(0,0,0,.35)}
+.bicon svg{display:block}
 .appico.plain{background:none;box-shadow:none;border-radius:0}
-.thead .brand,.ph .brand{box-shadow:none}
+.thead .bicon,.ph .bicon{box-shadow:none}
 .feeds{display:flex;gap:6px;align-items:center}
 .feedbtn{padding:3px;border:1px solid var(--line);background:#0a0e16;border-radius:14px;display:grid;place-items:center;transition:transform .12s,border-color .12s}
 .feedbtn:hover{transform:translateY(-2px);border-color:var(--accent)}
@@ -316,7 +316,7 @@ body.cp{display:flex;flex-direction:column;gap:10px;padding:12px;height:100vh;bo
 .achip .an{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
 .achip .x{background:none;border:0;border-radius:50%;padding:3px;color:var(--mute);display:grid;place-items:center}
 .achip .x:hover{background:#2f3a55;color:var(--text)}
-.achip .brand{box-shadow:none}
+.achip .bicon{box-shadow:none}
 .dotico{width:20px;height:20px;border-radius:6px;display:grid;place-items:center;background:var(--accent);color:#0b0f17;font-weight:800;font-size:11px;flex:none}
 .appviewer .icon{width:32px;height:32px;flex:none}
 
@@ -383,3 +383,18 @@ body.collapsed #navUA .navtext{display:none}
 
 .side .foot{flex-wrap:wrap}
 body.collapsed .side .more{display:none}
+
+body.collapsed .side .brand{flex-direction:column!important;gap:8px}
+body.collapsed #collapse{display:grid!important}
+/* light on old laptops: no blur, no looping or entry animations */
+*,*::before,*::after{animation:none!important;backdrop-filter:none!important;transition-duration:.08s!important}
+.tab{border-radius:18px!important;margin-bottom:6px;border:1px solid var(--line)}
+.tab.active{border-color:var(--accent);box-shadow:none!important}
+#playLink{min-width:220px}
+
+/* light mode: nothing may keep a dark background under dark text (toast, cards, bars) */
+:root[data-theme="light"] :is(.toast,.seg,.thead,.feedbtn,.bar,.bigurl,.bigsearch,.appx,.appcard,.panel,.server,.lockscreen){background:var(--panel)!important;color:var(--text)}
+.appico.plain,.appico .bicon{width:58px!important;height:58px!important}
+
+.emailcard{padding:10px;gap:8px;border:1px solid var(--line);border-radius:12px}
+#playSelAll{flex:none}

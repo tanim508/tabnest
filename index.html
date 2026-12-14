@@ -23,6 +23,7 @@
   <button class="navitem" id="navWeb" title="Web search and quick sites"></button>
   <button class="navitem" id="navVpn" title="VPN servers and IP check"></button>
   <div class="grow"></div>
+  <button class="navitem" id="navSocial" title="Log in to social media accounts"></button>
   <button class="navitem" id="navUA" title="Add your own user agents"></button>
   <div id="update" class="update hidden"></div>
   <div class="foot">
@@ -54,15 +55,17 @@
       <span class="uagrp" id="playUA" title="User agent: pick a browser and a device, the videos reload at once"></span>
       <button class="btn" id="playSetup" title="User agent, VPN, proxy, MAC address"></button>
       <div class="feeds" id="playFeeds" title="Open a video feed"></div>
-      <select id="playSize" class="dev" title="Video size"><option value="xs">Tiny</option><option value="s">Small</option><option value="m" selected>Medium</option><option value="l">Large</option></select>
+      <select id="playSize" class="dev" title="Video size"><option value="fit" selected>Fit screen (even)</option><option value="xs">Tiny</option><option value="s">Small</option><option value="m">Medium</option><option value="l">Large</option></select>
       <button class="btn" id="playPanel"></button>
       <div class="seg" id="playTarget" title="Which videos the buttons control">
         <button data-t="all">All</button><button data-t="sel">Selected <b id="selCount">0</b></button>
       </div>
-      <div class="pgroup" id="playCtl"></div>
+      <button class="btn" id="playSelAll" title="Select every video"></button>
       <label class="chk" title="Show every video in a phone-sized screen. Off keeps the normal big-screen size"><input type="checkbox" id="playMobile"> Phone screen size</label>
       <span class="grow"></span>
       <span id="playCount" class="count"></span>
+      <input id="playLink" class="text" placeholder="Paste video link, press Enter" spellcheck="false">
+      <button class="btn" id="playSocial">Social accounts</button>
       <button class="btn primary" id="playAdd"></button>
       <button class="btn danger" id="playClear"></button>
     </div>

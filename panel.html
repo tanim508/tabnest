@@ -2,23 +2,20 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Control panel</title>
 <link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="panel.css">
 </head>
-<body class="cp">
-<div class="row sp"><b id="who">Control panel</b><button class="btn" id="pin">On top</button></div>
-<div class="cpgrid" id="buttons">
-  <button class="btn" data-a="play">Play</button><button class="btn" data-a="pause">Pause</button><button class="btn" data-a="mute">Mute</button>
-  <button class="btn" data-a="unmute">Unmute</button><button class="btn" data-a="rewind">-10s</button><button class="btn" data-a="forward">+10s</button>
-  <button class="btn primary" data-a="prev">▲ Up</button><button class="btn primary" data-a="next">▼ Down</button><button class="btn" data-a="back">Back</button>
-  <button class="btn" data-a="like">Like</button><button class="btn" data-a="unlike">Unlike</button><button class="btn" data-a="share">Share</button>
-  <button class="btn" data-a="follow">Follow</button><button class="btn" data-a="unfollow">Unfollow</button><button class="btn" data-a="copy">Copy link</button>
-  <button class="btn" data-a="reload">Reload</button>
-</div>
-<div class="row"><label for="auto">Auto scroll</label><select id="auto" class="dev"><option value="0">Off</option><option value="10">10 sec</option><option value="20">20 sec</option><option value="30">30 sec</option><option value="60">60 sec</option></select></div>
-<p class="hint" id="msg">Tick videos to control only those. No tick means all loaded videos.</p>
-<div class="cplist" id="list"></div>
+<body class="cp2">
+<header class="cp-head">
+  <div class="cp-title"><span class="cp-logo" id="logo"></span><div><b>Control panel</b><small id="who">No account</small></div></div>
+  <span class="cp-pill" id="pill">Idle</span>
+  <button class="cp-iconbtn" id="pin" title="Keep this window on top"></button>
+</header>
+<p class="cp-msg" id="msg">Tick videos to control only those. With no tick, all loaded videos are controlled.</p>
+<main class="cp-body" id="root"></main>
 <script src="panel.js"></script>
 </body>
 </html>

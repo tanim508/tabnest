@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, WebContentsView, ipcMain, session, Menu, dialog, shell, Notification, safeStorage, clipboard, net, screen, nativeTheme, powerMonitor } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, session, Menu, dialog, shell, Notification, safeStorage, powerSaveBlocker, clipboard, net, screen, nativeTheme, powerMonitor } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -71,7 +71,7 @@ const liveTiles = () => [...play.tiles.values()].filter(t => t.view);
 const TOP_H = 96;          // tab strip (44) + toolbar (52) in the main window
 const APP_BAR = 52;        // bar above an app that is open inside the main window
 const TAB_BAR = 44;        // slim toolbar of a separate tab window
-const PLAY_MAX = 50;      // videos loaded at the same time (also limited by memory)
+const PLAY_MAX = 50;      // default for videos loaded at the same time (up to 500 can be chosen in the control panel)
 const LIST_MAX = 500;     // links that can sit in the Play list
 const GH = { owner: 'tanim508', repo: 'tabnest' };
 const RELEASES_URL = `https://github.com/${GH.owner}/${GH.repo}/releases/latest`;
@@ -86,7 +86,7 @@ const DEVICES = {
 };
 const PLATFORMS = {
   other: null, facebook: 'https://www.facebook.com/', instagram: 'https://www.instagram.com/', tiktok: 'https://www.tiktok.com/',
-  youtube: 'https://www.youtube.com/', x: 'https://x.com/', linkedin: 'https://www.linkedin.com/'
+  youtube: 'https://www.youtube.com/', x: 'https://x.com/', linkedin: 'https://www.linkedin.com/', google: 'https://mail.google.com/'
 };
 // "App" mode: the platform opens like its phone app (phone-sized window, mobile layout, no address bar).
 const PLATFORM_APPS = {
@@ -124,8 +124,8 @@ const isMobileUA = ua => /Mobi|Android|iPhone|iPad/i.test(ua || '');
 let win = null, shownTab = null, overlayOpen = false, htmlFullscreen = false, mode = 'browse', sidebarW = 244;
 let locked = false, activeAppTabId = null;
 let quitting = false, saveTimer = null, activeProfileId = null, extCount = 0;
-let store = { profiles: [], settings: { clearOnExit: false, gpu: true, openMode: 'web', engine: 'duckduckgo', appDevice: 'auto', httpsOnly: true, blockTrackers: true, secureDns: true, autoLock: 0 }, history: {}, extensions: [], uaUses: {},
-  apps: [], bookmarks: [], trash: [], vpn: { servers: [], active: '' }, lock: null };
+let store = { profiles: [], settings: { clearOnExit: false, gpu: true, openMode: 'web', engine: 'duckduckgo', appDevice: 'auto', httpsOnly: true, blockTrackers: true, secureDns: true, autoLock: 0, playLoad: 50 }, history: {}, extensions: [], uaUses: {},
+  apps: [], bookmarks: [], trash: [], emails: [], followed: {}, vpn: { servers: [], active: '' }, lock: null };
 const tabs = new Map();                 // every browser tab (the in-app one of a profile + its separate windows)
 const activeTabByProfile = {};          // profile id -> id of its in-app tab
 const configured = new Set();
@@ -169,6 +169,10 @@ function loadStore() {
     store.settings.httpsOnly = !(d.settings && d.settings.httpsOnly === false);
     store.settings.blockTrackers = !(d.settings && d.settings.blockTrackers === false);
     store.settings.secureDns = !(d.settings && d.settings.secureDns === false);
+    store.settings.playLoad = Math.max(1, Math.min(500, Math.round(Number(d.settings && d.settings.playLoad)) || 50));
+    store.emails = Array.isArray(d.emails) ? d.emails.filter(e => e && e.id && /@/.test(String(e.email))).map(e => ({ id: String(e.id).slice(0, 60), email: String(e.email).slice(0, 120), pass: String(e.pass || '').slice(0, 2000), profileId: String(e.profileId || '').slice(0, 60) })) : [];
+    store.followed = {};
+    for (const [k, v] of Object.entries(d.followed && typeof d.followed === 'object' ? d.followed : {})) if (Array.isArray(v)) store.followed[k] = v.filter(x => typeof x === 'string').slice(-20000);
     store.trash = Array.isArray(d.trash) ? d.trash.filter(t => t && t.id && t.kind && t.data) : [];
     store.settings.autoLock = [5, 15, 30].includes(d.settings && d.settings.autoLock) ? d.settings.autoLock : 0;
     store.apps = Array.isArray(d.apps) ? d.apps.filter(a => a && typeof a.id === 'string' && isWeb(a.url)) : [];
@@ -270,6 +274,8 @@ function protect(ses) {
   });
   ses.webRequest.onBeforeSendHeaders((d, cb) => {
     if (store.settings.blockTrackers) { d.requestHeaders.DNT = '1'; d.requestHeaders['Sec-GPC'] = '1'; }
+    const ref = d.requestHeaders.Referer;
+    if (ref) { try { const r = new URL(ref), u = new URL(d.url); if (r.origin !== u.origin) d.requestHeaders.Referer = r.origin + '/'; } catch {} } // other sites only learn the site, never the page you came from
     cb({ requestHeaders: sec.fixHints(d.requestHeaders) });
   });
   ses.on('will-download', (e, item) => {
@@ -434,6 +440,8 @@ function shortcuts(wc, tab) {
     else if (k === 't') { e.preventDefault(); openTab(tab ? tab.profileId : activeProfileId, null, { external: true, device: cur && !cur.app ? cur.device : undefined }); }
     else if (k === 'w') { if (tab && (tab.win || tab.embed)) { e.preventDefault(); closeTab(tab.id); } }
     else if (k === 'r' && cur) { e.preventDefault(); cur.view.webContents.reload(); }
+    else if (k === 'f' && cur) { e.preventDefault(); openFind(cur); }
+    else if (k === 'p' && cur) { e.preventDefault(); cur.view.webContents.print(); }
     else if (k === 'l') {
       e.preventDefault();
       if (tab && tab.win && !tab.win.isDestroyed()) { tab.win.webContents.focus(); tab.win.webContents.send('tw:focus-url'); }
@@ -441,6 +449,37 @@ function shortcuts(wc, tab) {
     }
   });
 }
+/* ---------- find in page ---------- */
+let findWin = null, findTarget = null;
+function closeFind() { if (findTarget && findTarget.view && !findTarget.view.webContents.isDestroyed()) findTarget.view.webContents.stopFindInPage('clearSelection'); findTarget = null; if (findWin && !findWin.isDestroyed()) findWin.close(); findWin = null; }
+function openFind(tab) {
+  if (locked || !tab || !tab.view) return;
+  if (findWin && !findWin.isDestroyed()) closeFind();
+  const parent = tab.win && !tab.win.isDestroyed() ? tab.win : win;
+  if (!parent) return;
+  findTarget = tab;
+  const b = parent.getBounds();
+  findWin = new BrowserWindow({ parent, width: 360, height: 54, x: b.x + b.width - 390, y: b.y + (tab.win ? 52 : 108), frame: false, resizable: false, minimizable: false, maximizable: false, skipTaskbar: true, show: false,
+    backgroundColor: '#0e111d', webPreferences: { ...SAFE, preload: path.join(__dirname, 'find-preload.js') } });
+  findWin.setMenu(null);
+  findWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  findWin.webContents.on('will-navigate', e => e.preventDefault());
+  findWin.once('ready-to-show', () => findWin && findWin.show());
+  findWin.on('blur', () => setTimeout(() => { if (findWin && !findWin.isDestroyed() && !findWin.isFocused()) closeFind(); }, 250));
+  findWin.loadFile(path.join(UI_DIR, 'find.html')).catch(() => {});
+}
+ipcMain.handle('find:run', (e, text, forward, again) => {
+  if (!findWin || findWin.isDestroyed() || e.sender !== findWin.webContents || !ownFrame(e) || !findTarget || findTarget.view.webContents.isDestroyed()) return null;
+  const wc = findTarget.view.webContents, q = String(text || '').slice(0, 200);
+  if (!q) { wc.stopFindInPage('clearSelection'); return { matches: 0, active: 0 }; }
+  return new Promise(res => {
+    const done = (_ev, r) => { if (r.finalUpdate) { wc.off('found-in-page', done); res({ matches: r.matches, active: r.activeMatchOrdinal }); } };
+    wc.on('found-in-page', done);
+    wc.findInPage(q, { forward: forward !== false, findNext: !!again });
+    setTimeout(() => { wc.off('found-in-page', done); res({ matches: 0, active: 0 }); }, 1500);
+  });
+});
+ipcMain.on('find:close', e => { if (findWin && !findWin.isDestroyed() && e.sender === findWin.webContents) closeFind(); });
 function deviceUA(pid, m) {
   const own = profileUA(pid);
   const match = m === 'iphone' ? /iPhone/.test(own) : /Android.*Mobile/.test(own);
@@ -462,8 +501,8 @@ function setDevice(tab, m, reload = true) {
   if (reload) wc.reload();
 }
 const PAGE_PRELOAD = path.join(__dirname, 'page-preload.js');
-function makeView(pid) {
-  return new WebContentsView({ webPreferences: { ...SAFE, session: getSession(pid), preload: PAGE_PRELOAD } });
+function makeView(pid, steady) {
+  return new WebContentsView({ webPreferences: { ...SAFE, session: getSession(pid), preload: PAGE_PRELOAD, backgroundThrottling: !steady } }); // video tiles are never slowed down
 }
 // Which user agent an app uses: the account's own, or a phone / computer chosen for apps.
 function appUA(tab) {
@@ -654,7 +693,7 @@ function tileDevice(t, reload) {
 // Videos start a few at a time: loading dozens together can run the computer out of memory.
 const queue = [];
 let starting = 0;
-const playLimit = () => Math.max(6, Math.min(PLAY_MAX, Math.floor(os.totalmem() / 2 ** 30) * 3));
+const playLimit = () => Math.max(1, Math.min(LIST_MAX, Number(store.settings.playLoad) || PLAY_MAX)); // videos loaded together: chosen in the control panel, 500 at most
 function pump() {
   while (starting < 3 && queue.length) {
     const t = queue.shift();
@@ -674,11 +713,15 @@ function addTile(pid, url) {
 // A video gets its page only when it is scrolled into view.
 function loadTile(t) {
   const id = t.id, pid = t.profileId;
-  const view = makeView(pid);
+  const view = makeView(pid, true);
   Object.assign(t, { view, loading: true, ready: false, attached: false });
   const wc = view.webContents;
   wc.setAudioMuted(t.muted);
-  wc.setWindowOpenHandler(d => { if (isWeb(d.url)) wc.loadURL(d.url).catch(() => {}); return { action: 'deny' }; });
+  wc.setWindowOpenHandler(d => {
+    if (d.disposition === 'new-window' && d.features && isWeb(d.url)) return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, webPreferences: { ...SAFE, session: getSession(t.profileId), preload: PAGE_PRELOAD } } };
+    if (isWeb(d.url)) wc.loadURL(d.url).catch(() => {});
+    return { action: 'deny' };
+  });
   wc.on('will-navigate', (e, u) => { if (!isWeb(u)) e.preventDefault(); });
   wc.on('page-title-updated', (_e, title) => { t.title = title; push(); });
   wc.on('dom-ready', () => { t.ready = true; emulate(t); });
@@ -686,7 +729,7 @@ function loadTile(t) {
   wc.on('did-stop-loading', () => {
     t.loading = false; push();
     if (play.focusId && play.focusId !== t.id) { t.hold = true; return; } // another video is enlarged: this one waits
-    wc.executeJavaScript(`(()=>{let n=0;const go=()=>{const v=${VIDEO};if(v){if(${t.id === play.focusId ? 'false' : 'true'})v.muted=true;v.play().catch(()=>{})}else if(++n<10)setTimeout(go,700)};go()})()`).catch(() => {});
+    wc.executeJavaScript(pagectl.keepPlaying(t.id !== play.focusId), true).catch(() => {}); // keeps trying for a minute: TikTok starts late
   });
   wc.on('did-navigate', (_e, u) => { t.url = u; push(); });
   wc.on('did-navigate-in-page', (_e, u, main) => { if (main && isWeb(u)) { t.url = u; push(); } });
@@ -710,10 +753,10 @@ function unloadTile(t) {
   try { view.webContents.close(); } catch {}
 }
 function destroyTile(t) { unloadTile(t); play.tiles.delete(t.id); }
-function clearPlay() { for (const t of [...play.tiles.values()]) destroyTile(t); play.profileId = null; play.focusId = null; setAuto(0); }
+function clearPlay() { for (const t of [...play.tiles.values()]) destroyTile(t); play.profileId = null; play.focusId = null; setAuto(0); collected.length = 0; }
 // One video enlarged: the others pause (they keep their place) and carry on when it is closed.
-const PAUSE_JS = `(()=>{const v=${VIDEO}||document.querySelector('video');if(v&&!v.paused){v.pause();return true}return false})()`;
-const RESUME_JS = `(()=>{const v=${VIDEO}||document.querySelector('video');if(v){v.play().catch(()=>{});return true}return false})()`;
+const PAUSE_JS = `(()=>{const v=${VIDEO}||document.querySelector('video');if(v&&!v.paused){window.__tnPaused=true;v.pause();return true}return false})()`;
+const RESUME_JS = `(()=>{const v=${VIDEO}||document.querySelector('video');if(v){window.__tnPaused=false;v.play().catch(()=>{});return true}return false})()`;
 function focusTile(id) {
   const next = id && play.tiles.has(id) ? id : null;
   if (next === play.focusId) return;
@@ -731,60 +774,142 @@ function trimTiles() {
   for (let extra = liveTiles().length - playLimit(); extra > 0 && off.length; extra--) unloadTile(off.shift());
 }
 
-/* ---------- Play controls (main window and control panel) ---------- */
-const ENGAGE = ['like', 'unlike', 'follow', 'unfollow', 'share'];
+/* ---------- Play controls (control panel) ---------- */
+const ENGAGE = ['like', 'unlike', 'follow', 'unfollow', 'share', 'sharecopy'];
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const collected = [];            // links copied by the control panel
 let ctlBusy = false;
-async function playCtl(action, ids) {
+const followedKeys = pid => (store.followed[pid] = store.followed[pid] || []);
+const numIn = (v, lo, hi, d) => { const n = Number(v); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d; };
+function addLink(u) { if (u && isWeb(u) && !collected.includes(u)) { collected.push(u); if (collected.length > 5000) collected.shift(); } }
+async function playCtl(action, ids, opts = {}) {
   const list = liveTiles().filter(t => Array.isArray(ids) && ids.includes(t.id));
-  const result = { total: list.length, done: 0 };
+  const result = { total: list.length, done: 0, skipped: 0 };
   const run = body => `(()=>{const v=${VIDEO}||document.querySelector('video');if(v){${body};return true}return false})()`;
-  const js = { play: 'v.play().catch(()=>{})', pause: 'v.pause()', toggle: 'v.paused?v.play().catch(()=>{}):v.pause()', rewind: 'v.currentTime-=10', forward: 'v.currentTime+=10' };
-  if (action === 'copy') {
-    if (list.length) clipboard.writeText(list.map(t => t.view.webContents.getURL() || t.url).join('\n'));
-    result.done = list.length; return result;
+  const js = {
+    play: 'window.__tnPaused=false;v.play().catch(()=>{})', pause: 'window.__tnPaused=true;v.pause()',
+    toggle: 'if(v.paused){window.__tnPaused=false;v.play().catch(()=>{})}else{window.__tnPaused=true;v.pause()}',
+    rewind: 'v.currentTime=Math.max(0,v.currentTime-10)', forward: 'v.currentTime+=10', restart: 'v.currentTime=0;window.__tnPaused=false;v.play().catch(()=>{})',
+    loopon: 'v.loop=true', loopoff: 'v.loop=false'
+  };
+  const act = String(action);
+  if (act.startsWith('speed:')) js[act] = `v.playbackRate=${numIn(act.slice(6), 0.25, 4, 1)}`;
+  if (act.startsWith('vol:')) js[act] = `v.volume=${numIn(act.slice(4), 0, 100, 100) / 100}`;
+  if (act === 'copy') {
+    const urls = list.map(t => t.view.webContents.getURL() || t.url);
+    if (urls.length) { clipboard.writeText(urls.join('\n')); urls.forEach(addLink); }
+    result.done = list.length; push(); return result;
   }
-  if (ENGAGE.includes(action)) { if (ctlBusy) return { ...result, busy: true }; ctlBusy = true; }
+  if (ENGAGE.includes(act)) { if (ctlBusy) return { ...result, busy: true }; ctlBusy = true; }
   try {
     for (const t of list) {
-      if (!t.view) continue;
+      if (!t.view || t.view.webContents.isDestroyed()) continue;
       const wc = t.view.webContents;
       try {
-        if (action === 'mute' || action === 'unmute') { t.muted = action === 'mute'; wc.setAudioMuted(t.muted); }
-        else if (action === 'reload') wc.reload();
-        else if (action === 'back') { if (!wc.navigationHistory.canGoBack()) continue; wc.navigationHistory.goBack(); }
-        else if (action === 'next' || action === 'prev') { if (!await wc.executeJavaScript(pagectl.scroll(action === 'next' ? 1 : -1), true)) sendKey(wc, action === 'next' ? 'Down' : 'Up'); }
-        else if (ENGAGE.includes(action)) { if (!await wc.executeJavaScript(pagectl.press(action), true)) continue; }
-        else if (Object.hasOwn(js, action)) { if (!await wc.executeJavaScript(run(js[action]), true)) continue; }
+        if (act === 'mute' || act === 'unmute') { t.muted = act === 'mute'; wc.setAudioMuted(t.muted); }
+        else if (act === 'reload') wc.reload();
+        else if (act === 'revive') { if (!await wc.executeJavaScript(pagectl.keepPlaying(t.id !== play.focusId), true)) continue; if (!await wc.executeJavaScript(`!!document.querySelector('video')`, true)) { wc.reload(); } }
+        else if (act === 'back') { if (!wc.navigationHistory.canGoBack()) continue; wc.navigationHistory.goBack(); }
+        else if (act === 'next' || act === 'prev') { if (!await wc.executeJavaScript(pagectl.scroll(act === 'next' ? 1 : -1), true)) sendKey(wc, act === 'next' ? 'Down' : 'Up'); }
+        else if (act === 'follow' || act === 'unfollow') {
+          // an account that was followed once is never followed again
+          const who = await wc.executeJavaScript(pagectl.info(), true).catch(() => null), key = who && who.key, mine = followedKeys(t.profileId);
+          if (act === 'follow' && key && mine.includes(key)) { result.skipped++; continue; }
+          if (!await wc.executeJavaScript(pagectl.press(act), true)) continue;
+          if (key) { const i = mine.indexOf(key); if (act === 'follow' && i < 0) { mine.push(key); saveSoon(); } else if (act === 'unfollow' && i >= 0) { mine.splice(i, 1); saveSoon(); } }
+        }
+        else if (act === 'sharecopy') {
+          if (!await wc.executeJavaScript(pagectl.shareCopy(), true)) continue;
+          const c = clipboard.readText().trim();
+          addLink(isWeb(c) ? c : wc.getURL());
+        }
+        else if (ENGAGE.includes(act)) { if (!await wc.executeJavaScript(pagectl.press(act), true)) continue; }
+        else if (Object.hasOwn(js, act)) { if (!await wc.executeJavaScript(run(js[act]), true)) continue; }
         else continue;
         result.done++;
+        if (opts.auto || ENGAGE.includes(act)) await sleep(250 + Math.random() * 350);
       } catch {}
     }
-  } finally { if (ENGAGE.includes(action)) ctlBusy = false; }
+  } finally { if (ENGAGE.includes(act)) ctlBusy = false; }
   push();
   return result;
 }
 
-// Auto scroll: moves the videos that are on screen to the next one every few seconds.
-const auto = { sec: 0, ids: null, timer: null };
-function setAuto(sec, ids) {
-  clearInterval(auto.timer);
-  auto.sec = [10, 20, 30, 60].includes(sec) ? sec : 0;
-  auto.ids = Array.isArray(ids) ? ids : null;
-  auto.timer = auto.sec ? setInterval(() => {
-    if (locked || mode !== 'play') return;
-    playCtl('next', liveTiles().filter(t => t.attached && (!auto.ids || auto.ids.includes(t.id))).map(t => t.id));
-  }, auto.sec * 1000) : null;
+/* ---------- Automation: scroll, like, follow, share and copy link every few seconds ---------- */
+const AUTO_KEYS = ['scroll', 'like', 'follow', 'share', 'link'];
+const auto = { sec: 0, ids: null, timer: null, next: 0, chance: 100, stopMin: 0, until: 0, cap: { like: 0, follow: 0, share: 0 }, revive: true, idle: 0, acts: { scroll: true, like: false, follow: false, share: false, link: false }, jitter: false, stopAfter: 0, cycles: 0,
+  counts: { scroll: 0, like: 0, follow: 0, share: 0, link: 0 }, log: [] };
+function autoLog(msg) { auto.log.push(`${new Date().toTimeString().slice(0, 8)}  ${msg}`); if (auto.log.length > 40) auto.log.shift(); }
+async function autoTick() {
+  if (locked || mode !== 'play') return;
+  if (auto.until && Date.now() >= auto.until) { autoLog(`Time is over (${auto.stopMin} min)`); return setAuto(0); }
+  const ids = liveTiles().filter(t => t.attached && (!auto.ids || auto.ids.includes(t.id))).map(t => t.id);
+  if (!ids.length) return autoLog('No video on screen');
+  let did = 0;
+  const step = async (act, label) => {
+    if (!auto.sec) return;
+    if (auto.cap[label] && auto.counts[label] >= auto.cap[label]) return autoLog(`${label}: limit of ${auto.cap[label]} reached`);
+    if (['like', 'follow', 'share'].includes(label) && Math.random() * 100 >= auto.chance) return autoLog(`${label}: skipped this round (chance ${auto.chance}%)`);
+    const r = await playCtl(act, ids, { auto: true });
+    if (r.busy) return autoLog(`${label}: waiting, another command is running`);
+    auto.counts[label] += r.done; did += r.done;
+    autoLog(`${label}: ${r.done} of ${r.total}${r.skipped ? `, ${r.skipped} already followed` : ''}`);
+    await sleep(500 + Math.random() * 600);
+  };
+  if (auto.revive) await playCtl('revive', ids, { auto: true }); // a video that stopped by itself is started again
+  const A = auto.acts; // engage first, scroll last, so the action lands on the video that is on screen
+  if (A.like) await step('like', 'like');
+  if (A.follow) await step('follow', 'follow');
+  if (A.share) await step('sharecopy', 'share');
+  if (A.link) await step('copy', 'link');
+  if (A.scroll) await step('next', 'scroll');
+  auto.cycles++;
+  auto.idle = did ? 0 : auto.idle + 1;
+  if (auto.idle >= 5 && auto.sec) { autoLog('Nothing worked for 5 rounds in a row: stopped. Check that the videos are loaded and logged in.'); return setAuto(0); }
+  if (auto.stopAfter && auto.cycles >= auto.stopAfter && auto.sec) { autoLog(`Finished ${auto.cycles} rounds`); setAuto(0); }
+}
+function scheduleAuto() {
+  clearTimeout(auto.timer); auto.timer = null;
+  if (!auto.sec) { auto.next = 0; return; }
+  let ms = auto.sec * 1000;
+  if (auto.jitter) ms += Math.round((Math.random() * 0.4 - 0.2) * ms); // a little random, still never under 10 seconds
+  ms = Math.max(10000, ms);
+  auto.next = Date.now() + ms;
+  auto.timer = setTimeout(async () => { auto.next = 0; try { await autoTick(); } catch {} if (auto.sec) scheduleAuto(); pushPanel(); }, ms);
+}
+// cfg: { sec (10 or more, 0 = stop), ids, acts: {scroll, like, follow, share, link}, jitter, stopAfter }
+function setAuto(cfg) {
+  clearTimeout(auto.timer); auto.timer = null;
+  const was = auto.sec, c = cfg && typeof cfg === 'object' ? cfg : {};
+  const sec = Number(c.sec) || 0;
+  auto.sec = sec > 0 ? Math.round(numIn(sec, 10, 3600, 10)) : 0;
+  auto.ids = Array.isArray(c.ids) && c.ids.length ? c.ids.filter(x => typeof x === 'string') : null;
+  for (const k of AUTO_KEYS) if (c.acts && typeof c.acts === 'object') auto.acts[k] = !!c.acts[k];
+  auto.jitter = !!c.jitter;
+  auto.stopAfter = Math.round(numIn(c.stopAfter, 0, 100000, 0));
+  auto.chance = Math.round(numIn(c.chance, 5, 100, 100));
+  auto.stopMin = Math.round(numIn(c.stopMin, 0, 1440, 0));
+  auto.cap = { like: Math.round(numIn(c.capLike, 0, 100000, 0)), follow: Math.round(numIn(c.capFollow, 0, 100000, 0)), share: Math.round(numIn(c.capShare, 0, 100000, 0)) };
+  auto.revive = c.revive !== false;
+  if (auto.sec) { auto.cycles = 0; auto.idle = 0; auto.until = auto.stopMin ? Date.now() + auto.stopMin * 60000 : 0; for (const k of AUTO_KEYS) auto.counts[k] = 0; autoLog(`Started: every ${auto.sec} s (${AUTO_KEYS.filter(k => auto.acts[k]).join(', ') || 'nothing chosen'})`); scheduleAuto(); }
+  else { auto.next = 0; if (was) autoLog('Stopped'); }
+  pushPanel();
 }
 
 /* ---------- control panel window ---------- */
-let panel = null;
-const panelState = () => ({ auto: auto.sec, pinned: !!panel && panel.isAlwaysOnTop(), account: (store.profiles.find(p => p.id === play.profileId) || {}).name || '',
-  tiles: [...play.tiles.values()].map((t, i) => ({ id: t.id, n: i + 1, title: t.title || t.url, muted: t.muted, live: !!t.view })) });
+let panel = null, awakeId = null;
+const panelState = () => ({
+  auto: { sec: auto.sec, running: !!auto.sec, acts: auto.acts, jitter: auto.jitter, stopAfter: auto.stopAfter, chance: auto.chance, stopMin: auto.stopMin, until: auto.until, cap: auto.cap, revive: auto.revive, cycles: auto.cycles, counts: auto.counts, next: auto.next, ids: auto.ids },
+  pinned: !!panel && panel.isAlwaysOnTop(), awake: awakeId !== null, mode,
+  account: (store.profiles.find(p => p.id === play.profileId) || {}).name || '',
+  load: playLimit(), maxLoad: LIST_MAX, loaded: liveTiles().length, total: play.tiles.size, links: collected.length, log: auto.log.slice(-14),
+  focus: play.focusId || null, mobile: play.mobile,
+  tiles: [...play.tiles.values()].map((t, i) => { let host = ''; try { host = new URL(t.url).hostname.replace(/^www\./, ''); } catch {} return { id: t.id, n: i + 1, title: t.title || t.url, host, muted: t.muted, live: !!t.view }; }) });
 function pushPanel() { if (panel && !panel.isDestroyed() && !locked) panel.webContents.send('cp:state', panelState()); }
 function openPanel() {
   if (panel && !panel.isDestroyed()) { if (panel.isMinimized()) panel.restore(); panel.show(); panel.focus(); return; }
   panel = new BrowserWindow({
-    width: 380, height: 640, minWidth: 320, minHeight: 420, backgroundColor: '#0b0f17', title: 'Control panel', icon: path.join(__dirname, 'icon.png'), autoHideMenuBar: true,
+    width: 440, height: 780, minWidth: 360, minHeight: 480, backgroundColor: '#0b0f17', title: 'Control panel', icon: path.join(__dirname, 'icon.png'), autoHideMenuBar: true,
     webPreferences: { ...SAFE, preload: path.join(__dirname, 'panel-preload.js') }
   });
   panel.setMenu(null);
@@ -799,20 +924,39 @@ const panelHandle = (ch, fn) => ipcMain.handle(ch, (e, ...a) => {
   return fn(...a);
 });
 panelHandle('cp:state', () => panelState());
-panelHandle('cp:ctl', (action, ids) => playCtl(String(action), ids));
-panelHandle('cp:auto', (sec, ids) => { setAuto(Number(sec), ids); pushPanel(); });
+panelHandle('cp:ctl', (action, ids) => playCtl(String(action).slice(0, 20), ids));
+panelHandle('cp:auto', cfg => { setAuto(cfg); return panelState(); });
 panelHandle('cp:pin', () => { panel.setAlwaysOnTop(!panel.isAlwaysOnTop(), 'floating'); pushPanel(); });
+panelHandle('cp:limit', n => { store.settings.playLoad = Math.round(numIn(n, 1, LIST_MAX, PLAY_MAX)); saveNow(); trimTiles(); push(); return playLimit(); });
+panelHandle('cp:awake', on => {
+  if (on && awakeId === null) awakeId = powerSaveBlocker.start('prevent-display-sleep');
+  else if (!on && awakeId !== null) { powerSaveBlocker.stop(awakeId); awakeId = null; }
+  pushPanel(); return awakeId !== null;
+});
+panelHandle('cp:mobile', on => { play.mobile = !!on; for (const t of liveTiles()) tileDevice(t, true); push(); });
+panelHandle('cp:focus', id => { focusTile(typeof id === 'string' ? id : null); pushPanel(); });
+panelHandle('cp:links', async what => {
+  if (what === 'copy') { if (collected.length) clipboard.writeText(collected.join('\n')); }
+  else if (what === 'clear') collected.length = 0;
+  else if (what === 'save' && collected.length) {
+    const r = await dialog.showSaveDialog(panel, { title: 'Save copied links', defaultPath: 'tabnest-links.txt', filters: [{ name: 'Text', extensions: ['txt'] }] });
+    if (!r.canceled && r.filePath) { try { fs.writeFileSync(r.filePath, collected.join('\n') + '\n'); } catch {} }
+  }
+  pushPanel(); return collected.length;
+});
+panelHandle('cp:forget', () => { if (play.profileId) { store.followed[play.profileId] = []; saveNow(); } return true; });
 
 /* ---------- linked social accounts ---------- */
 const LOGIN = {
+  google: { url: 'https://accounts.google.com/', site: 'https://www.google.com', cookie: 'SAPISID' },
   facebook: { url: 'https://www.facebook.com/login', site: 'https://www.facebook.com', cookie: 'c_user' },
   instagram: { url: 'https://www.instagram.com/accounts/login/', site: 'https://www.instagram.com', cookie: 'sessionid' },
-  tiktok: { url: 'https://www.tiktok.com/login', site: 'https://www.tiktok.com', cookie: 'sessionid' },
+  tiktok: { url: 'https://www.tiktok.com/login/phone-or-email/email', site: 'https://www.tiktok.com', cookie: 'sessionid' },
   youtube: { url: 'https://accounts.google.com/ServiceLogin?service=youtube', site: 'https://www.youtube.com', cookie: 'SAPISID' },
   x: { url: 'https://x.com/i/flow/login', site: 'https://x.com', cookie: 'auth_token' },
   linkedin: { url: 'https://www.linkedin.com/login', site: 'https://www.linkedin.com', cookie: 'li_at' }
 };
-const openLogin = p => openTab(p.id, LOGIN[p.type].url, { external: true });
+const openLogin = p => { try { getSession(p.id).preconnect({ url: LOGIN[p.type].site, numSockets: 2 }); } catch {} openTab(p.id, LOGIN[p.type].url, { external: true }); }; // the connection is opened first, so the login page appears sooner
 
 /* ---------- clearing data ---------- */
 async function clearProfile(pid, what, reload = true) {
@@ -1041,10 +1185,36 @@ handle('ua:update', async current => {
   const r = uagen.latestUA(str(current, 500));
   return { ua: r.ua, changed: r.changed, online, chrome: uagen.LATEST.chrome, firefox: uagen.LATEST.firefox };
 });
-handle('ualib:get', k => { const l = ualib.list(store, k === 'uaApp' ? k : 'uaPool'); return { total: l.length, items: l.slice(0, 100) }; });
+handle('ualib:get', k => { const l = ualib.list(store, k === 'uaApp' ? k : 'uaPool'); return { mobile: l.filter(ualib.mobile).length, total: l.length, items: l.slice(0, 100) }; });
 handle('ualib:add', (k, t) => { const r = ualib.add(store, k === 'uaApp' ? k : 'uaPool', str(t, 20e6)); saveNow(); return r; });
 handle('ualib:del', (k, u) => { const key = k === 'uaApp' ? k : 'uaPool'; store[key] = ualib.list(store, key).filter(x => x !== u); saveNow(); });
 handle('ualib:update', async k => { await refreshLatest().catch(() => false); const n = ualib.update(store, k === 'uaApp' ? k : 'uaPool'); saveNow(); return n; });
+// Hand the list out to the accounts: phone, computer or any. Input-list entries are used once.
+handle('ualib:give', (k, kind) => {
+  const key = k === 'uaApp' ? k : 'uaPool';
+  const fit = ualib.list(store, key).filter(u => kind === 'mobile' ? ualib.mobile(u) : kind === 'desktop' ? !ualib.mobile(u) : true);
+  let n = 0;
+  for (const p of store.profiles) {
+    if (!fit.length || (key === 'uaPool' && n >= fit.length)) break;
+    p.ua = cleanUA(fit[n % fit.length]); if (key === 'uaPool') ualib.consume(store, p.ua);
+    reapplyProfile(p); n++;
+  }
+  saveNow(); push(); return n;
+});
+handle('link:import', text => {
+  let n = 0;
+  for (const line of str(text, 20000).split(/\r?\n/)) {
+    const [type, ...rest] = line.split(','), t = type.trim().toLowerCase(), name = rest.join(',').trim().slice(0, 24);
+    if (!Object.hasOwn(LOGIN, t) || !name || n >= 200) continue;
+    store.profiles.push({ id: crypto.randomUUID(), name, color: '#6f8cff', type: t, ua: '', lang: 'en-US,en;q=0.9', notes: '', vpnId: '', proxy: null }); n++;
+  }
+  saveNow(); push(); return n;
+});
+// Open the connection early so an app loads sooner after the click (uses the account's own proxy).
+handle('net:warm', (pid, url) => {
+  const p = store.profiles.find(p => p.id === pid);
+  if (p && !p.proxy && !p.vpnId && !store.vpn.active && /^https:\/\//.test(String(url))) getSession(pid).preconnect({ url: String(url), numSockets: 2 });
+});
 handle('mac:list', () => mac.list().then(adapters => ({ supported: process.platform === 'win32', adapters })).catch(() => ({ supported: true, adapters: [] })));
 handle('mac:random', () => mac.randomMac());
 handle('mac:set', (guid, value) => mac.set(str(guid, 40), str(value, 12)));
@@ -1191,6 +1361,92 @@ handle('link:add', (type, name) => {
 });
 handle('link:login', id => { const p = store.profiles.find(p => p.id === id); if (p && Object.hasOwn(LOGIN, p.type)) openLogin(p); });
 handle('link:logout', async id => { if (store.profiles.some(p => p.id === id)) await clearProfile(id, 'logins'); });
+
+/* ---------- email login: every email keeps its own Google login, and can open other accounts with "Continue with Google" ---------- */
+const GOOGLE_SIGNIN = 'https://accounts.google.com/signin/v2/identifier?service=mail&flowName=GlifWebSignIn&flowEntry=ServiceLogin&Email=';
+const emailProfile = e => store.profiles.find(p => p.id === e.profileId);
+// Types the saved email and password into Google's own sign-in page (the page is the real one; nothing is sent anywhere else).
+function autofillGoogle(wc, email, pass) {
+  let tries = 0, sentEmail = false, sentPass = false;
+  const script = (doEmail, doPass) => `(()=>{const E=${JSON.stringify(email)},P=${JSON.stringify(pass)};
+    const vis=e=>e&&e.getBoundingClientRect().width>0&&e.getBoundingClientRect().height>0;
+    const set=(el,v)=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,v);el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}))};
+    const press=sel=>{const b=document.querySelector(sel+' button')||document.querySelector(sel);if(b)b.click()};
+    const pw=document.querySelector('input[type=password]:not([aria-hidden=true])');
+    if(${doPass}&&vis(pw)&&P){set(pw,P);setTimeout(()=>press('#passwordNext'),300);return 'pass'}
+    const em=document.querySelector('input[type=email]');
+    if(${doEmail}&&vis(em)){if(!em.value)set(em,E);setTimeout(()=>press('#identifierNext'),300);return 'email'}
+    return 'none'})()`;
+  const tick = async () => {
+    if (sentPass || wc.isDestroyed() || ++tries > 60) return;
+    try {
+      const r = await wc.executeJavaScript(script(!sentEmail, true), true);
+      if (r === 'email') { sentEmail = true; }
+      else if (r === 'pass') { sentPass = true; return; }
+    } catch {}
+    setTimeout(tick, 1500);
+  };
+  setTimeout(tick, 2000);
+}
+function openEmailLogin(e) {
+  const p = emailProfile(e);
+  if (!p) return false;
+  openTab(p.id, GOOGLE_SIGNIN + encodeURIComponent(e.email), { external: true });
+  const t = [...tabs.values()].filter(t => t.profileId === p.id && t.win).pop();
+  if (t && e.pass) autofillGoogle(t.view.webContents, e.email, decPass(e.pass));
+  return true;
+}
+// A new account gets a copy of the Google login, so its own "Continue with Google" button works at once.
+async function cloneGoogleLogin(fromPid, toPid) {
+  const from = getSession(fromPid).cookies, to = getSession(toPid).cookies;
+  let n = 0;
+  for (const domain of ['google.com', 'youtube.com']) {
+    for (const c of await from.get({ domain }).catch(() => [])) {
+      try {
+        const host = c.domain.replace(/^\./, '');
+        await to.set({ url: `https://${host}${c.path || '/'}`, name: c.name, value: c.value, domain: c.domain.startsWith('.') ? c.domain : undefined, path: c.path || '/',
+          secure: c.secure, httpOnly: c.httpOnly, expirationDate: c.expirationDate, sameSite: c.sameSite });
+        n++;
+      } catch {}
+    }
+  }
+  return n;
+}
+handle('email:list', () => Promise.all(store.emails.map(async e => {
+  const p = emailProfile(e);
+  const signedIn = p ? (await getSession(p.id).cookies.get({ url: 'https://www.google.com', name: 'SAPISID' }).catch(() => [])).length > 0 : false;
+  return { id: e.id, email: e.email, hasPass: !!e.pass, signedIn, hasProfile: !!p };
+})));
+handle('email:add', (email, pass) => {
+  email = str(email, 120).trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return 'bad';
+  if (store.emails.some(e => e.email === email)) return 'dup';
+  const p = { id: crypto.randomUUID(), name: email.slice(0, 24), color: '#ea4335', type: 'google', ua: '', lang: 'en-US,en;q=0.9', notes: 'Email login', vpnId: '', proxy: null };
+  store.profiles.push(p);
+  const e = { id: crypto.randomUUID(), email, pass: encPass(str(pass, 200)), profileId: p.id };
+  store.emails.push(e); saveNow(); push();
+  openEmailLogin(e);
+  return 'ok';
+});
+handle('email:login', id => { const e = store.emails.find(e => e.id === id); if (!e) return false; if (!emailProfile(e)) return 'gone'; return openEmailLogin(e); });
+handle('email:pass', (id, pass) => { const e = store.emails.find(e => e.id === id); if (!e) return false; e.pass = encPass(str(pass, 200)); saveNow(); return true; });
+// platform: tiktok, facebook, instagram, youtube, x, linkedin
+handle('email:account', async (id, platform, name) => {
+  const e = store.emails.find(e => e.id === id), src = e && emailProfile(e);
+  platform = str(platform, 20); name = str(name, 24).trim();
+  if (!src || !Object.hasOwn(LOGIN, platform) || platform === 'google') return 'bad';
+  const p = { id: crypto.randomUUID(), name: name || `${e.email.split('@')[0]} ${platform}`.slice(0, 24), color: '#6f8cff', type: platform, ua: '', lang: 'en-US,en;q=0.9', notes: `From ${e.email}`, vpnId: '', proxy: null };
+  store.profiles.push(p); saveNow(); push();
+  await cloneGoogleLogin(src.id, p.id);
+  openLogin(p);
+  return 'ok';
+});
+handle('email:remove', (id, alsoAccount) => {
+  const e = store.emails.find(e => e.id === id); if (!e) return false;
+  store.emails = store.emails.filter(x => x.id !== id);
+  if (alsoAccount && emailProfile(e)) deleteProfile(e.profileId); else saveNow();
+  return true;
+});
 handle('ext:add', async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Choose an unpacked extension folder', properties: ['openDirectory'] });
   if (r.canceled || !r.filePaths[0]) return '';

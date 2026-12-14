@@ -9,7 +9,7 @@ const validPin = p => /^.{4,32}$/.test(p);
 const TRACKERS = ['doubleclick.net', 'googlesyndication.com', 'googleadservices.com', 'google-analytics.com', 'googletagservices.com', 'adservice.google.com',
   'scorecardresearch.com', 'quantserve.com', 'adnxs.com', 'adsrvr.org', 'criteo.com', 'criteo.net', 'taboola.com', 'outbrain.com', 'pubmatic.com', 'rubiconproject.com',
   'openx.net', 'amazon-adsystem.com', 'moatads.com', 'hotjar.com', 'mixpanel.com', 'fullstory.com', 'popads.net', 'popcash.net', 'propellerads.com', 'adsterra.com', 'mgid.com',
-  'analytics.tiktok.com', 'bat.bing.com', 'clarity.ms', 'segment.io', 'amplitude.com', 'branch.io', 'appsflyer.com', 'adjust.com', 'nr-data.net', 'mc.yandex.ru', 'chartbeat.com', 'crazyegg.com',
+  'bat.bing.com', 'clarity.ms', 'segment.io', 'amplitude.com', 'branch.io', 'appsflyer.com', 'adjust.com', 'nr-data.net', 'mc.yandex.ru', 'chartbeat.com', 'crazyegg.com',
   'ads-twitter.com', 'analytics.twitter.com', 'adsymptotic.com', '2mdn.net', 'serving-sys.com', 'casalemedia.com', 'smartadserver.com', 'adform.net', 'bidswitch.net',
   'demdex.net', 'everesttech.net', 'krxd.net', 'bluekai.com', 'exelator.com', 'tapad.com', 'liadm.com', '3lift.com', 'sharethrough.com', 'media.net', 'revcontent.com',
   'zedo.com', 'cloudflareinsights.com', 'heap.io', 'heapanalytics.com', 'statcounter.com', 'addthis.com', 'sharethis.com', 'yieldmo.com', 'adcolony.com', 'inmobi.com',

@@ -44,6 +44,9 @@ try {
       });
 
       // a random mark that is the same only inside this one page load
+      // TikTok signs its video requests from canvas and graphics data: changing them stops the videos. Only the browser identity is kept there.
+      const relaxed = /(^|\.)(tiktok|tiktokv|tiktokcdn)\.com$/.test(location.hostname);
+      if (relaxed) return;
       const seed = (Math.random() * 0xffffffff) >>> 0;
       const rnd = i => { let x = (seed ^ (i * 2654435761)) >>> 0; x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; return x >>> 0; };
 

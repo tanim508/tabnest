@@ -13,7 +13,7 @@ function brandOf(url) {
 function brandIcon(key, px = 40) {
   const b = BRANDS[key]; if (!b) return null;
   const box = document.createElement('span');
-  box.className = 'brand'; box.style.width = box.style.height = px + 'px';
+  box.className = 'bicon'; box.style.width = box.style.height = px + 'px';
   box.style.borderRadius = b.round === 'circle' ? '50%' : Math.round(px * 0.24) + 'px';
   if (b.bg !== 'grad') box.style.background = b.bg;
   const s = document.createElementNS(NS, 'svg');

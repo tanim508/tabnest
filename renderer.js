@@ -5,7 +5,7 @@ const tn = window.tabnest;
 if (!tn) { document.body.textContent = 'Tabnest could not start: the preload script did not load.'; return; }
 
 const COLORS = ['#6f8cff', '#ff7a90', '#4fd1a5', '#ffb454', '#c084fc', '#38bdf8', '#f472b6', '#a3e635'];
-const PLATFORMS = [['other', 'Other'], ['facebook', 'Facebook'], ['instagram', 'Instagram'], ['tiktok', 'TikTok'], ['youtube', 'YouTube'], ['x', 'X'], ['linkedin', 'LinkedIn']];
+const PLATFORMS = [['other', 'Other'], ['facebook', 'Facebook'], ['instagram', 'Instagram'], ['tiktok', 'TikTok'], ['youtube', 'YouTube'], ['x', 'X'], ['linkedin', 'LinkedIn'], ['google', 'Google / Gmail']];
 const platLabel = k => (PLATFORMS.find(p => p[0] === k) || PLATFORMS[0])[1];
 const WEB_SITES = [['Google', 'https://www.google.com/'], ['YouTube', 'https://www.youtube.com/'], ['Wikipedia', 'https://www.wikipedia.org/'], ['Gmail', 'https://mail.google.com/'], ['Maps', 'https://www.google.com/maps'], ['Translate', 'https://translate.google.com/'], ['Facebook', 'https://www.facebook.com/'], ['Instagram', 'https://www.instagram.com/'], ['TikTok', 'https://www.tiktok.com/'], ['X', 'https://x.com/'], ['Reddit', 'https://www.reddit.com/'], ['LinkedIn', 'https://www.linkedin.com/']];
 // letter badge + colour for each app card: [letters, background, text colour]
@@ -16,7 +16,7 @@ const $ = s => document.querySelector(s);
 const BR = window.TNBrand || null; // real brand logos (brands.js)
 const brandBadge = (url, px) => { const k = BR && BR.brandOf(url); return k ? BR.brandIcon(k, px) : null; };
 let S = null;
-const ui = { playStep: 'setup', size: 'm', big: null, collapsed: false, selected: new Set(), target: 'all', playAcc: null, appAcc: null, webTarget: 'here', lastMode: null };
+const ui = { playStep: 'setup', size: 'fit', big: null, collapsed: false, selected: new Set(), target: 'all', playAcc: null, appAcc: null, webTarget: 'here', lastMode: null };
 
 /* ---------- tiny helpers ---------- */
 function h(tag, props = {}, ...kids) {
@@ -393,7 +393,7 @@ const updText = () => {
 function settingsModal(tab = 'general') {
   const body = h('div');
   const head = h('div', { class: 'tabsrow' });
-  const sections = { general: 'General', linked: 'Linked accounts', security: 'Security', downloads: 'Downloads', bin: 'Recycle bin', updates: 'Updates', privacy: 'Privacy and data', extensions: 'Extensions', about: 'About' };
+  const sections = { general: 'General', email: 'Email login', linked: 'Linked accounts', security: 'Security', downloads: 'Downloads', bin: 'Recycle bin', updates: 'Updates', privacy: 'Privacy and data', extensions: 'Extensions', about: 'About' };
   const show = async t => {
     tab = t;
     head.replaceChildren(...Object.entries(sections).map(([k, l]) => h('button', { class: k === t ? 'on' : '', onclick: () => show(k) }, l)));
@@ -403,6 +403,47 @@ function settingsModal(tab = 'general') {
   show(tab);
 }
 async function sectionBody(t) {
+  if (t === 'email') {
+    const list = await tn.invoke('email:list') || [];
+    const email = h('input', { class: 'text', type: 'email', placeholder: 'Email, e.g. name@gmail.com', spellcheck: 'false', autocomplete: 'off' });
+    const pass = h('input', { class: 'text', type: 'password', placeholder: 'Password (optional, kept encrypted on this computer)', autocomplete: 'off' });
+    const add = async () => {
+      if (!email.value.trim()) return email.focus();
+      const r = await tn.invoke('email:add', email.value, pass.value);
+      if (r === 'bad') return toast('That is not a valid email');
+      if (r === 'dup') return toast('This email is already saved');
+      toast(pass.value ? 'Saved. Logging in for you...' : 'Saved. Log in inside the new window'); show2('email');
+    };
+    const sites = PLATFORMS.filter(p => !['other', 'google'].includes(p[0]));
+    const rows = list.map(x => {
+      const site = h('select', {}, sites.map(([k, l]) => h('option', { value: k }, l))); site.value = 'tiktok';
+      const nm = h('input', { class: 'text', placeholder: 'Account name', maxlength: '24' });
+      const made = S.profiles.filter(p => p.notes === `From ${x.email}`);
+      return h('div', { class: 'stack card emailcard' },
+        h('div', { class: 'server' },
+          h('div', { class: 'grow' }, h('b', {}, x.email), h('div', { class: 'hint' }, `${x.hasProfile ? (x.signedIn ? 'Logged in' : 'Not logged in') : 'Login data was removed'} | ${x.hasPass ? 'password saved' : 'no password saved'}`)),
+          h('button', { class: 'btn', onclick: async () => { const r = await tn.invoke('email:login', x.id); if (r === 'gone') toast('Delete this email and add it again'); else toast(x.hasPass ? 'Opening Google and typing your login...' : 'Log in inside the new window'); } }, x.signedIn ? 'Open' : 'Log in'),
+          h('button', { class: 'btn', title: 'Change the saved password', onclick: async () => {
+            const box = h('input', { class: 'text', type: 'password', placeholder: 'New password (empty removes it)' });
+            openModal('Password for ' + x.email, h('div', { class: 'stack' }, box, h('button', { class: 'btn primary', onclick: async () => { await tn.invoke('email:pass', x.id, box.value); closeModal(); toast('Saved'); show2('email'); } }, 'Save')));
+            setTimeout(() => box.focus(), 40);
+          } }, 'Password'),
+          h('button', { class: 'btn danger', title: 'Delete this email', onclick: async () => {
+            if (await ask(`Delete \"${x.email}\"? Its Google login is erased and moves to the recycle bin.`, 'Delete', true)) { await tn.invoke('email:remove', x.id, true); show2('email'); }
+          } }, ic('trash', 14))),
+        h('div', { class: 'row' }, site, nm, h('button', { class: 'btn primary', title: 'Opens the site with this Google login ready, press Continue with Google', onclick: async () => {
+          const r = await tn.invoke('email:account', x.id, site.value, nm.value);
+          if (r === 'ok') { toast('Press \"Continue with Google\" in the new window'); show2('email'); } else toast('Could not open. Log in to this email first');
+        } }, 'Continue with Google')),
+        ...made.map(p => h('div', { class: 'row' }, h('span', { class: 'grow' }, `${p.name} (${platLabel(p.type)})`),
+          h('button', { class: 'btn', onclick: () => tn.invoke('link:login', p.id) }, 'Open'),
+          h('button', { class: 'btn danger', title: 'Delete this account', onclick: async () => { if (await ask(`Delete \"${p.name}\"? It goes to the recycle bin.`, 'Delete', true)) { await tn.invoke('profile:delete', p.id); show2('email'); } } }, ic('trash', 14)))));
+    });
+    return h('div', { class: 'stack' },
+      h('p', { class: 'hint' }, 'Save all your emails here. Each one keeps its own Google login. Log in with the email and password, or open any site with \"Continue with Google\". Delete removes the email, or an account made from it.'),
+      ...(rows.length ? rows : [h('p', { class: 'hint' }, 'No email yet.')]),
+      h('div', { class: 'stack' }, email, pass, h('button', { class: 'btn primary', onclick: add }, 'Save email and log in')));
+  }
   if (t === 'linked') {
     const list = await tn.invoke('link:list') || [];
     const sel = h('select', {}, PLATFORMS.filter(p => p[0] !== 'other').map(([k, l]) => h('option', { value: k }, l)));
@@ -421,7 +462,7 @@ async function sectionBody(t) {
         h('button', { class: 'btn danger', title: 'Remove', onclick: async () => { if (await ask(`Move "${x.name}" to the recycle bin?`, 'Move to bin', true)) await tn.invoke('profile:delete', x.id); show2('linked'); } }, ic('trash', 14))))
         : [h('p', { class: 'hint' }, 'No linked account yet.')]),
       h('div', { class: 'row' }, sel, name, h('button', { class: 'btn primary', onclick: add }, 'Link')),
-      h('button', { class: 'btn', onclick: () => show2('linked') }, 'Refresh status'));
+      h('button', { class: 'btn', onclick: () => show2('linked') }, 'Refresh status'), (() => { const box = h('textarea', { class: 'text uabox', rows: '3', placeholder: 'Import many, one per line: facebook, My page' }); return h('div', { class: 'stack' }, box, h('button', { class: 'btn', onclick: async () => { const n = await tn.invoke('link:import', box.value); toast(`${n} accounts imported. Open each one to log in`); show2('linked'); } }, 'Import accounts')); })());
   }
   if (t === 'general') {
     const toggle = h('input', { type: 'checkbox', checked: S.settings.clearOnExit });
@@ -531,7 +572,6 @@ async function sectionBody(t) {
 function show2(t) { closeModal(); settingsModal(t); }
 
 /* ---------- Play ---------- */
-const CTL = [['play', 'play', 'Play'], ['pause', 'pause', 'Pause'], ['mute', 'mute', 'Mute'], ['unmute', 'volume', 'Unmute'], ['rewind', 'back', '-10s'], ['forward', 'forward', '+10s'], ['prev', 'up', 'Previous video (scroll up)'], ['next', 'down', 'Next video (scroll down)'], ['reload', 'reload', 'Reload']];
 function playTargets() {
   const all = S.play.tiles.map(t => t.id);
   return ui.target === 'all' ? all : all.filter(id => ui.selected.has(id));
@@ -596,7 +636,6 @@ function buildWizard() {
       accField,
       setupForm(ui.playAcc, 'Next', info => { ui.playSummary = info; ui.playStep = 'add'; ui.wizKey = ''; renderPlay(); }));
     wrap.querySelector('.btn.primary.big').append(ic('chevR', 16));
-    wrap.append(h('button', { class: 'btn', onclick: () => { ui.playSummary = null; ui.playStep = 'add'; ui.wizKey = ''; renderPlay(); } }, 'Skip setup'));
     return wrap;
   }
   const p = S.profiles.find(x => x.id === ui.playAcc), sum = ui.playSummary;
@@ -700,7 +739,7 @@ function renderPlay() {
   $('#playAdd').disabled = tiles.length >= P.max;
   $('#playClear').disabled = !tiles.length;
   const keep = stage.scrollTop;
-  for (const b of $('#playCtl').children) b.disabled = !tiles.length;
+  $('#playSelAll').disabled = !tiles.length;
   $('#playbar').classList.toggle('hidden', !tiles.length); // before the first video the Setup / Add video steps are shown instead
   const pr = S.profiles.find(p => p.id === ui.playAcc);
   if (pr && ![barUA.br, barUA.os].includes(document.activeElement)) {
@@ -711,9 +750,15 @@ function renderPlay() {
   if (!tiles.some(t => t.id === ui.big)) ui.big = null;
   if ((ui.focusSent || null) !== ui.big) { ui.focusSent = ui.big; tn.invoke('play:focus', ui.big); }
   if (!tiles.length) return renderWizard(stage);
-  const height = stage.clientHeight - 24, width = SIZES[ui.size] || SIZES.m;
+  const height = stage.clientHeight - 24;
+  let width = SIZES[ui.size] || SIZES.m, cols = 0;
+  if (ui.size === 'fit' || !SIZES[ui.size]) { // every video the same size, filling the width with no gap on the side
+    const avail = Math.max(200, stage.clientWidth - 24);
+    cols = Math.max(1, Math.min(tiles.length, Math.round(avail / (SIZES.m + 8))));
+    width = Math.floor((avail - (cols - 1) * 8) / cols);
+  }
   stage.className = 'stage sz-' + ui.size + (ui.big ? ' one' : '');
-  stage.style.gridTemplateColumns = ui.big ? (P.mobile ? 'minmax(0,520px)' : 'minmax(0,1fr)') : `repeat(auto-fill,${width}px)`;
+  stage.style.gridTemplateColumns = ui.big ? (P.mobile ? 'minmax(0,520px)' : 'minmax(0,1fr)') : (cols ? `repeat(${cols},${width}px)` : `repeat(auto-fill,${width}px)`);
   stage.style.gridAutoRows = `${Math.max(160, ui.big ? height : Math.min(height, Math.round(width * 1.6) + 30))}px`;
   stage.replaceChildren(...tiles.map((t, i) => {
     const sel = ui.selected.has(t.id);
@@ -754,6 +799,7 @@ function renderSide() {
       if (!r.changed) return toast('Already the newest version');
       if (await tn.invoke('play:ua', pr.id, r.ua)) toast(`${pr.name}: updated to the newest version`);
     } }, ic('update', 15)),
+    h('button', { class: 'more', title: 'Delete account', onclick: async () => { if (await ask(`Delete "${pr.name}"? It goes to the recycle bin.`, 'Delete', true)) await tn.invoke('profile:delete', pr.id); } }, ic('trash', 15)),
     h('button', { class: 'more', title: 'Account settings', onclick: () => profileModal(pr) }, ic('gear', 15)))));
   for (const [id, mname, icon, label] of [['#navNew', null, 'plus', 'New'], ['#navPlay', 'play', 'play', 'Play Video'], ['#navApp', 'app', 'phone', 'Apps'], ['#navWeb', 'web', 'globe', 'Web'], ['#navVpn', 'vpn', 'shield', 'VPN']]) {
     const nav = $(id);
@@ -906,7 +952,7 @@ function updateApp() {
   grid.replaceChildren(...S.apps.map(a => {
     const look = APP_LOOK[a.key] || [a.name.slice(0, 2), '#6f8cff', '#0b0f17'], o = open(a.key);
     const bk = BR && (BR.has(a.key) ? a.key : BR.brandOf(a.url)), logo = bk ? BR.brandIcon(bk, 58) : null;
-    return h('div', { class: 'appcard' + (o ? ' open' : '') },
+    return h('div', { class: 'appcard' + (o ? ' open' : ''), onmouseenter: () => tn.invoke('net:warm', ui.appAcc || S.activeProfileId, a.url) },
       h('button', { class: 'appmain', title: o ? `Show ${a.name}` : `Open ${a.name}`, onclick: () => {
         if (!S.profiles.length) { toast('Add an account first'); return profileModal(); }
         tn.invoke('app:open', a.key, ui.appAcc);
@@ -1095,11 +1141,8 @@ $('#quickClear').onclick = clearModal;
 $('#url').addEventListener('keydown', e => { if (e.key === 'Enter' && S.activeTabId) { tn.invoke('tab:go', S.activeTabId, e.target.value); e.target.blur(); } });
 $('#url').addEventListener('focus', e => e.target.select());
 
-$('#playCtl').replaceChildren(...CTL.map(([act, icon, label]) => h('button', { class: 'btn', title: label, onclick: () => {
-  const ids = playTargets();
-  if (!ids.length) return toast(ui.target === 'sel' ? 'Select videos first' : 'Add videos first');
-  tn.invoke('play:ctl', act, ids);
-} }, ic(icon, 15), h('span', {}, label.split(' ')[0]))));
+$('#playSelAll').replaceChildren(ic('check', 15), h('span', {}, 'Select all'));
+$('#playSelAll').onclick = () => { if (!S.play.tiles.length) return toast('Add videos first'); ui.selected = new Set(S.play.tiles.map(t => t.id)); ui.target = 'sel'; renderPlay(); };
 for (const b of $('#playTarget').children) b.onclick = () => { ui.target = b.dataset.t; renderPlay(); };
 $('#playMobile').onchange = e => tn.invoke('play:mobile', e.target.checked);
 // User agent in the top bar: pick a browser and a device and the videos reload under it at once.
@@ -1120,6 +1163,16 @@ $('#playAcc').onchange = async e => {
   } else ui.playAcc = id;
 };
 $('#playAdd').onclick = addVideosModal;
+$('#playLink').addEventListener('keydown', async e => {
+  const url = e.target.value.trim();
+  if (e.key !== 'Enter' || !url) return;
+  if (!S.profiles.length) return toast('Add an account first');
+  const r = await tn.invoke('play:add', ui.playAcc || S.activeProfileId || S.profiles[0].id, [url]);
+  if (r && r.added) { e.target.value = ''; toast('Video added'); } else toast('Could not add this link');
+});
+$('#playSocial').onclick = () => settingsModal('linked');
+$('#navSocial').append(ic('grid'), h('span', { class: 'navtext' }, 'Social accounts'));
+$('#navSocial').onclick = () => settingsModal('linked');
 $('#playPanel').replaceChildren(ic('external', 15), h('span', {}, 'Control panel'));
 $('#playPanel').onclick = () => tn.invoke('panel:open');
 const FEED_BTN = [['tiktok', 'TikTok'], ['youtube', 'YouTube Shorts'], ['facebook', 'Facebook Reels'], ['instagram', 'Instagram Reels']];
@@ -1134,7 +1187,7 @@ new ResizeObserver(() => { if (S && S.mode === 'play') { sendRects(); } }).obser
 tn.on('state', s => { S = s; render(); });
 tn.on('focus-url', () => $('#url').focus());
 applySide();
-window.TNUI = { h, openModal, closeModal, toast, ic, tn, uaField };
+window.TNUI = { ask, h, openModal, closeModal, toast, ic, tn, uaField };
 tn.invoke('state:get').then(s => { S = s; render(); tn.invoke('app:ready'); }).catch(err => {
   const d = document.createElement('pre');
   d.style.cssText = 'position:fixed;inset:0;margin:0;padding:24px;background:#0b0f17;color:#ff8d9b;white-space:pre-wrap;z-index:99';

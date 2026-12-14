@@ -1,7 +1,7 @@
 {
   "name": "tabnest",
   "productName": "Tabnest",
-  "version": "1.5.0",
+  "version": "1.5.5",
   "description": "Multi-account desktop browser with isolated logins, per-account user agent and proxy, one-click clearing and a multi-video Play grid",
   "main": "main.js",
   "author": "tanim508",

@@ -21,7 +21,12 @@ function fromApp(s, spec, current) {
   const [a, b] = spec.includes(':') ? spec.split(':') : ['', spec];
   const want = a === 'brave' || a === 'chromebeta' ? '' : a; // same text as Chrome, the built-in maker handles these
   if (a && !want) return '';
-  const fit = list(s, 'uaApp').filter(u => u !== current && os(u) === b && (!want || br(u) === want) && (s.uaUses[uagen.useKey(u)] || 0) < uagen.MAX_USES);
-  return fit.length ? fit[Math.floor(Math.random() * fit.length)] : '';
+  const fit = list(s, 'uaApp').filter(u => u !== current && os(u) === b && (!want || br(u) === want));
+  while (fit.length) {
+    const u = fit.splice(Math.floor(Math.random() * fit.length), 1)[0];
+    if ((s.uaUses[uagen.useKey(u)] || 0) < uagen.MAX_USES) return u;
+  }
+  return '';
 }
-module.exports = { add, consume, update, fromApp, list, valid };
+const mobile = u => ['android', 'iphone', 'ipad'].includes(os(u));
+module.exports = { mobile, add, consume, update, fromApp, list, valid };
