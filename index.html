@@ -14,17 +14,22 @@
     <span class="bname">Tabnest</span>
     <button class="icon sm" id="collapse" title="Collapse sidebar"></button>
   </div>
-  <div class="sect"><span class="label">Accounts</span><button class="newbtn" id="addProfile" title="New account"></button></div>
+  <div class="sect"><span class="label">Accounts</span></div>
   <div id="profiles" class="plist"></div>
-  <div class="label tight">Quick open</div>
-  <div id="quick" class="quick"></div>
-  <div class="label tight">Tools</div>
+  <div class="label tight">Workspace</div>
+  <button class="navitem" id="navNew" title="Add a new account"></button>
   <button class="navitem" id="navPlay" title="Play many videos at once"></button>
+  <button class="navitem" id="navApp" title="Open Facebook, TikTok, YouTube... like phone apps"></button>
+  <button class="navitem" id="navWeb" title="Web search and quick sites"></button>
+  <button class="navitem" id="navVpn" title="VPN servers and IP check"></button>
   <div class="grow"></div>
+  <button class="navitem" id="navUA" title="Add your own user agents"></button>
   <div id="update" class="update hidden"></div>
   <div class="foot">
     <button class="icon" id="settings" title="Settings"></button>
     <span id="version" class="version"></span>
+    <button class="icon" id="theme"></button>
+    <button class="icon hidden" id="lockBtn" title="Lock Tabnest"></button>
   </div>
 </aside>
 <main>
@@ -34,20 +39,28 @@
       <button class="icon" id="back" title="Back"></button>
       <button class="icon" id="forward" title="Forward"></button>
       <button class="icon" id="reload" title="Reload"></button>
-      <div class="urlwrap"><span id="lock" class="lock"></span><input id="url" class="url" placeholder="Search or type a web address" spellcheck="false" autocomplete="off"></div>
+      <div class="urlwrap"><span id="lock" class="lock"></span><input id="url" class="url" placeholder="Search or type a web address" spellcheck="false" autocomplete="off"><button class="star" id="star" title="Bookmark (Ctrl+D)"></button></div>
       <select id="device" class="dev" title="View as"><option value="desktop">Desktop</option><option value="android">Android phone</option><option value="iphone">iPhone</option></select>
       <button class="btn" id="quickClear" title="Clear history, cache or logins of this account"></button>
     </div>
     <div id="empty" class="empty"></div>
   </section>
+  <section id="app" class="view hidden"></section>
+  <section id="web" class="view hidden"></section>
+  <section id="vpn" class="view hidden"></section>
   <section id="play" class="view hidden">
     <div class="playbar" id="playbar">
       <select id="playAcc" class="dev" title="Account used for these videos"></select>
+      <span class="uagrp" id="playUA" title="User agent: pick a browser and a device, the videos reload at once"></span>
+      <button class="btn" id="playSetup" title="User agent, VPN, proxy, MAC address"></button>
+      <div class="feeds" id="playFeeds" title="Open a video feed"></div>
+      <select id="playSize" class="dev" title="Video size"><option value="xs">Tiny</option><option value="s">Small</option><option value="m" selected>Medium</option><option value="l">Large</option></select>
+      <button class="btn" id="playPanel"></button>
       <div class="seg" id="playTarget" title="Which videos the buttons control">
         <button data-t="all">All</button><button data-t="sel">Selected <b id="selCount">0</b></button>
       </div>
       <div class="pgroup" id="playCtl"></div>
-      <label class="chk"><input type="checkbox" id="playMobile"> Mobile view</label>
+      <label class="chk" title="Show every video in a phone-sized screen. Off keeps the normal big-screen size"><input type="checkbox" id="playMobile"> Phone screen size</label>
       <span class="grow"></span>
       <span id="playCount" class="count"></span>
       <button class="btn primary" id="playAdd"></button>
@@ -58,6 +71,9 @@
 </main>
 <div id="modal" class="modal hidden"></div>
 <div id="confirm" class="modal top hidden"></div>
+<div id="lockscreen" class="lockscreen hidden"></div>
+<script src="brands.js"></script>
 <script src="renderer.js"></script>
+<script src="uaui.js"></script>
 </body>
 </html>

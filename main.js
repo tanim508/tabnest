@@ -1,9 +1,18 @@
 'use strict';
-const { app, BrowserWindow, WebContentsView, ipcMain, session, Menu, dialog, shell, Notification, safeStorage, clipboard, net, screen, nativeTheme } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, session, Menu, dialog, shell, Notification, safeStorage, clipboard, net, screen, nativeTheme, powerMonitor } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
-const { pathToFileURL } = require('url');
+const { pathToFileURL, fileURLToPath } = require('url');
+const uagen = require('./uagen');
+const ualib = require('./ualib');
+const mac = require('./mac');
+const sec = require('./security');
+const proxy = require('./proxy');
+const pagectl = require('./pagectl');
+const os = require('os');
+// The version always comes from package.json and is written with dots (1.5.0), whatever the app was started with.
+const VERSION = (() => { try { const v = String(require('./package.json').version || '').trim().replace(/[:_]/g, '.'); if (/^\d+\.\d+\.\d+/.test(v)) return v; } catch {} return app.getVersion(); })();
 
 nativeTheme.themeSource = 'dark';
 
@@ -11,12 +20,19 @@ nativeTheme.themeSource = 'dark';
 const logCrash = err => { try { fs.appendFileSync(path.join(app.getPath('userData'), 'crash.log'), `[${new Date().toISOString()}] ${err && err.stack || err}\n`); } catch {} };
 // GPU stays ON by default. Only if the window never paints (blank screen on some PCs) the app
 // restarts itself once with GPU acceleration off and remembers that for next time.
+// Extra protection for every window and page: no dev tools in the installed app, no insecure content, no pages showing endless dialogs.
+const SAFE = { contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, allowRunningInsecureContent: false, nodeIntegrationInWorker: false,
+  nodeIntegrationInSubFrames: false, enableWebSQL: false, navigateOnDragDrop: false, safeDialogs: true, safeDialogsMessage: 'Stop this page from showing more messages', devTools: !app.isPackaged };
 const GPU_FLAG = path.join(app.getPath('userData'), 'no-gpu');
 // Level 0 = normal. 1 = no GPU acceleration. 2 = also no separate GPU process (for very old PCs/drivers).
 let wantGPU = true, gpuLevel = 0;
-try { const d = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'tabnest-data.json'), 'utf8')); wantGPU = !(d.settings && d.settings.gpu === false); } catch {}
+const PREFS_FILE = path.join(app.getPath('userData'), 'tabnest-prefs.json');
+try { wantGPU = JSON.parse(fs.readFileSync(PREFS_FILE, 'utf8')).gpu !== false; }
+catch { try { const d = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'tabnest-data.json'), 'utf8')); wantGPU = !(d.settings && d.settings.gpu === false); } catch {} }
 try { gpuLevel = parseInt(fs.readFileSync(GPU_FLAG, 'utf8'), 10) || 0; } catch {}
 if (!wantGPU && gpuLevel < 1) gpuLevel = 1;
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+app.enableSandbox(); // every page and window runs in the Chromium sandbox
 if (gpuLevel >= 1) {
   app.disableHardwareAcceleration();
   app.commandLine.appendSwitch('disable-gpu');
@@ -45,13 +61,18 @@ app.on('child-process-gone', (_e, d) => {
 function reloadAll() {
   try { if (win && !win.isDestroyed()) win.webContents.reload(); } catch {}
   for (const t of tabs.values()) { try { t.view.webContents.reload(); } catch {} }
-  for (const t of play.tiles.values()) { try { t.view.webContents.reload(); } catch {} }
+  for (const t of liveTiles()) { try { t.view.webContents.reload(); } catch {} }
 }
+
+// Play videos further down the list have no page yet, so they have no view.
+const liveTiles = () => [...play.tiles.values()].filter(t => t.view);
 
 /* ---------- constants ---------- */
 const TOP_H = 96;          // tab strip (44) + toolbar (52) in the main window
+const APP_BAR = 52;        // bar above an app that is open inside the main window
 const TAB_BAR = 44;        // slim toolbar of a separate tab window
-const PLAY_MAX = 50;
+const PLAY_MAX = 50;      // videos loaded at the same time (also limited by memory)
+const LIST_MAX = 500;     // links that can sit in the Play list
 const GH = { owner: 'tanim508', repo: 'tabnest' };
 const RELEASES_URL = `https://github.com/${GH.owner}/${GH.repo}/releases/latest`;
 // The app pages sit next to main.js (flat layout); a renderer/ sub-folder is also accepted.
@@ -61,26 +82,54 @@ const CHROME_V = process.versions.chrome.split('.')[0];
 const DEVICES = {
   desktop: null,
   android: { ua: `Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${CHROME_V}.0.0.0 Mobile Safari/537.36`, w: 412, h: 915, dpr: 2.6 },
-  iphone: { ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1', w: 390, h: 844, dpr: 3 }
+  iphone: { ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1', w: 390, h: 844, dpr: 3 }
 };
 const PLATFORMS = {
   other: null, facebook: 'https://www.facebook.com/', instagram: 'https://www.instagram.com/', tiktok: 'https://www.tiktok.com/',
   youtube: 'https://www.youtube.com/', x: 'https://x.com/', linkedin: 'https://www.linkedin.com/'
 };
-const SEARCH_PREFIX = 'https://duckduckgo.com/?q=';
+// "App" mode: the platform opens like its phone app (phone-sized window, mobile layout, no address bar).
+const PLATFORM_APPS = {
+  facebook: { name: 'Facebook', url: 'https://m.facebook.com/' },
+  instagram: { name: 'Instagram', url: 'https://www.instagram.com/' },
+  tiktok: { name: 'TikTok', url: 'https://www.tiktok.com/' },
+  youtube: { name: 'YouTube', url: 'https://m.youtube.com/' },
+  x: { name: 'X', url: 'https://x.com/' },
+  linkedin: { name: 'LinkedIn', url: 'https://www.linkedin.com/' },
+  reddit: { name: 'Reddit', url: 'https://www.reddit.com/' },
+  pinterest: { name: 'Pinterest', url: 'https://www.pinterest.com/' }
+};
+// Search engines (the address bar, the Web page and new tabs all use the chosen one).
+const ENGINES = {
+  duckduckgo: { name: 'DuckDuckGo', url: 'https://duckduckgo.com/?q=', suggest: 'https://duckduckgo.com/ac/?type=list&q=' },
+  google: { name: 'Google', url: 'https://www.google.com/search?q=', suggest: 'https://suggestqueries.google.com/complete/search?client=firefox&q=' },
+  bing: { name: 'Bing', url: 'https://www.bing.com/search?q=', suggest: 'https://api.bing.com/osjson.aspx?query=' },
+  brave: { name: 'Brave', url: 'https://search.brave.com/search?q=', suggest: 'https://search.brave.com/api/suggest?q=' },
+  yahoo: { name: 'Yahoo', url: 'https://search.yahoo.com/search?p=', suggest: '' },
+  youtube: { name: 'YouTube', url: 'https://www.youtube.com/results?search_query=', suggest: 'https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q=' }
+};
+// Type "g cats", "yt song", "bing news", "ddg x", "brave x" or "yahoo x" in any address bar to search that engine once.
+const BANGS = { g: 'google', google: 'google', yt: 'youtube', bing: 'bing', ddg: 'duckduckgo', brave: 'brave', yahoo: 'yahoo' };
+const engineKey = () => (store.settings && Object.hasOwn(ENGINES, store.settings.engine)) ? store.settings.engine : 'duckduckgo';
+const searchPrefix = () => ENGINES[engineKey()].url;
+const isSearchUrl = u => Object.values(ENGINES).some(e => u.startsWith(e.url));
+const newtabUrl = () => pathToFileURL(NEWTAB).href + '?e=' + engineKey();
 const DEFAULT_UA = app.userAgentFallback.replace(/\s(?:Electron|tabnest)\/[\d.]+/gi, '');
+app.userAgentFallback = DEFAULT_UA; // nothing the app does ever shows the word Electron
 const cleanUA = u => String(u || '').replace(/[^\x20-\x7e]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 500);
 const profileUA = pid => { const p = store.profiles.find(p => p.id === pid); return (p && p.ua) || DEFAULT_UA; };
 const COLOR_RE = /^#[0-9a-f]{6}$/i;
 const isMobileUA = ua => /Mobi|Android|iPhone|iPad/i.test(ua || '');
 
 let win = null, shownTab = null, overlayOpen = false, htmlFullscreen = false, mode = 'browse', sidebarW = 244;
+let locked = false, activeAppTabId = null;
 let quitting = false, saveTimer = null, activeProfileId = null, extCount = 0;
-let store = { profiles: [], settings: { clearOnExit: false, gpu: true }, history: {}, extensions: [] };
+let store = { profiles: [], settings: { clearOnExit: false, gpu: true, openMode: 'web', engine: 'duckduckgo', appDevice: 'auto', httpsOnly: true, blockTrackers: true, secureDns: true, autoLock: 0 }, history: {}, extensions: [], uaUses: {},
+  apps: [], bookmarks: [], trash: [], vpn: { servers: [], active: '' }, lock: null };
 const tabs = new Map();                 // every browser tab (the in-app one of a profile + its separate windows)
 const activeTabByProfile = {};          // profile id -> id of its in-app tab
 const configured = new Set();
-const play = { profileId: null, mobile: true, tiles: new Map() };
+const play = { profileId: null, mobile: false, tiles: new Map(), focusId: null };
 
 /* ---------- storage ---------- */
 const storeFile = () => path.join(app.getPath('userData'), 'tabnest-data.json');
@@ -90,20 +139,60 @@ function sanitizeProfile(p) {
     ? { server: p.proxy.server.slice(0, 120), user: String(p.proxy.user || '').slice(0, 100), pass: String(p.proxy.pass || '') } : null;
   return {
     id: p.id, name: String(p.name || 'Account').slice(0, 24), color: COLOR_RE.test(p.color) ? p.color : '#7c8cff',
-    type: Object.hasOwn(PLATFORMS, p.type) ? p.type : 'other', ua: cleanUA(p.ua), lang: cleanLang(p.lang), notes: String(p.notes || '').slice(0, 200), proxy
+    type: Object.hasOwn(PLATFORMS, p.type) ? p.type : 'other', ua: cleanUA(p.ua), lang: cleanLang(p.lang), notes: String(p.notes || '').slice(0, 200), vpnId: String(p.vpnId || '').slice(0, 60), proxy,
+    bypass: cleanBypass(p.bypass), antiFp: p.antiFp !== false, strictRtc: p.strictRtc === true, wipeOnExit: p.wipeOnExit === true
   };
+}
+const ENC_MAGIC = 'TNENC1:';
+// The data file is encrypted with the operating system (Windows DPAPI), so other programs and other Windows users cannot read it.
+function readStoreText() {
+  const raw = fs.readFileSync(storeFile(), 'utf8');
+  return raw.startsWith(ENC_MAGIC) ? safeStorage.decryptString(Buffer.from(raw.slice(ENC_MAGIC.length), 'base64')) : raw;
 }
 function loadStore() {
   try {
-    const d = JSON.parse(fs.readFileSync(storeFile(), 'utf8'));
+    let text;
+    try { text = readStoreText(); }
+    catch (err) {
+      if (err && err.code === 'ENOENT') return;
+      logCrash('data file unreadable: ' + err);
+      try { fs.copyFileSync(storeFile(), storeFile() + '.unreadable'); } catch {} // never lose the old file
+      return;
+    }
+    const d = JSON.parse(text);
     store.profiles = Array.isArray(d.profiles) ? d.profiles.map(sanitizeProfile).filter(Boolean) : [];
     store.settings.clearOnExit = !!(d.settings && d.settings.clearOnExit);
     store.settings.gpu = !(d.settings && d.settings.gpu === false);
+    store.settings.openMode = d.settings && d.settings.openMode === 'app' ? 'app' : 'web';
+    store.settings.engine = d.settings && Object.hasOwn(ENGINES, d.settings.engine) ? d.settings.engine : 'duckduckgo';
+    store.settings.appDevice = d.settings && ['android', 'iphone', 'desktop'].includes(d.settings.appDevice) ? d.settings.appDevice : 'auto';
+    store.settings.httpsOnly = !(d.settings && d.settings.httpsOnly === false);
+    store.settings.blockTrackers = !(d.settings && d.settings.blockTrackers === false);
+    store.settings.secureDns = !(d.settings && d.settings.secureDns === false);
+    store.trash = Array.isArray(d.trash) ? d.trash.filter(t => t && t.id && t.kind && t.data) : [];
+    store.settings.autoLock = [5, 15, 30].includes(d.settings && d.settings.autoLock) ? d.settings.autoLock : 0;
+    store.apps = Array.isArray(d.apps) ? d.apps.filter(a => a && typeof a.id === 'string' && isWeb(a.url)) : [];
+    store.bookmarks = Array.isArray(d.bookmarks) ? d.bookmarks.filter(b => b && isWeb(b.url)) : [];
+    if (d.vpn && Array.isArray(d.vpn.servers)) store.vpn = { servers: d.vpn.servers.filter(v => v && normalizeProxy(v.server)), active: String(d.vpn.active || '') };
+    if (d.lock && d.lock.salt && d.lock.hash) { store.lock = d.lock; locked = true; }
+    for (const k of ['uaPool', 'uaApp']) store[k] = (Array.isArray(d[k]) ? d[k] : []).filter(ualib.valid);
+    store.uaUses = {};
+    // older versions saved the whole user agent; those counts are kept under the short key
+    for (const [k, n] of Object.entries(d.uaUses && typeof d.uaUses === 'object' ? d.uaUses : {})) store.uaUses[k.startsWith('Mozilla/') ? uagen.useKey(k) : k] = n;
     store.history = d.history && typeof d.history === 'object' ? d.history : {};
     store.extensions = Array.isArray(d.extensions) ? d.extensions.filter(p => typeof p === 'string') : [];
   } catch {}
 }
-function saveNow() { try { fs.writeFileSync(storeFile(), JSON.stringify(store)); } catch {} }
+function saveNow() {
+  try {
+    const json = JSON.stringify(store);
+    let out = json;
+    try { if (safeStorage.isEncryptionAvailable()) out = ENC_MAGIC + safeStorage.encryptString(json).toString('base64'); } catch {}
+    const f = storeFile(), tmp = f + '.tmp';
+    fs.writeFileSync(tmp, out, { mode: 0o600 }); // written to a temp file first, so a crash can never leave a half file
+    fs.renameSync(tmp, f);
+  } catch (e) { logCrash('save: ' + e); }
+}
 function saveSoon() { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 1500); }
 
 /* ---------- helpers ---------- */
@@ -114,8 +203,12 @@ function normalize(input) {
   if (/^https?:\/\//i.test(s)) return isWeb(s) ? s : null;
   if (!/\s/.test(s) && /^([\w-]+\.)+[a-z]{2,}(:\d+)?([\/?#].*)?$/i.test(s)) return 'https://' + s;
   if (/^localhost(:\d+)?([\/?#].*)?$/i.test(s)) return 'http://' + s;
-  return SEARCH_PREFIX + encodeURIComponent(s);
+  const bang = /^(\w+)\s+(.+)$/.exec(s);
+  if (bang && Object.hasOwn(BANGS, bang[1].toLowerCase())) return ENGINES[BANGS[bang[1].toLowerCase()]].url + encodeURIComponent(bang[2].trim());
+  return searchPrefix() + encodeURIComponent(s);
 }
+// Addresses that skip the proxy: comma separated, e.g. *.example.com, 192.168.0.1
+function cleanBypass(b) { return String(b || '').replace(/[\n;\s]+/g, ',').replace(/[^A-Za-z0-9.*,:\-_<>\[\]]/g, '').replace(/,+/g, ',').replace(/^,|,$/g, '').slice(0, 300); }
 function cleanLang(l) { return String(l || '').replace(/[^a-zA-Z0-9,;=.\-\s]/g, '').trim().slice(0, 60); }
 function normalizeProxy(s) {
   s = String(s || '').trim();
@@ -125,24 +218,96 @@ function normalizeProxy(s) {
 }
 const encPass = s => { if (!s) return ''; try { if (safeStorage.isEncryptionAvailable()) return 'enc:' + safeStorage.encryptString(s).toString('base64'); } catch {} return 'raw:' + Buffer.from(s).toString('base64'); };
 const decPass = s => { try { if (s.startsWith('enc:')) return safeStorage.decryptString(Buffer.from(s.slice(4), 'base64')); if (s.startsWith('raw:')) return Buffer.from(s.slice(4), 'base64').toString(); } catch {} return ''; };
+const serverById = id => store.vpn.servers.find(v => v.id === id) || null;
+const activeVpn = () => serverById(store.vpn.active);
+// The account's own proxy, else its chosen VPN server, else the server connected for the whole browser.
+const proxyFor = pid => { const p = store.profiles.find(p => p.id === pid); return (p && (p.proxy || serverById(p.vpnId))) || activeVpn(); };
+const relayAuth = new Map(); // 127.0.0.1:port -> credentials of a local relay
+// cfg = { server, user, pass (plain) } -> what the browser engine should actually connect to
+async function usable(cfg) {
+  if (!cfg.server.startsWith('socks5://') || !cfg.user) return cfg;
+  const p = proxy.parse(cfg.server);
+  const r = await proxy.relay({ host: p.host, port: p.port, user: cfg.user, pass: cfg.pass });
+  relayAuth.set(r.server.slice(7), r);
+  return r;
+}
+async function setSessionProxy(ses, px, bypass) {
+  // A relay that cannot start must not fall back to the direct connection.
+  const rules = px ? await usable({ server: px.server, user: px.user, pass: decPass(px.pass) }).then(c => c.server).catch(() => 'http://127.0.0.1:9') : '';
+  await ses.setProxy(px ? { proxyRules: rules, proxyBypassRules: bypass || '' } : { mode: 'system' });
+  await ses.closeAllConnections();
+}
+const netReady = {}; // profile id -> promise that resolves when its proxy is in place (pages wait for it)
 function applyNetwork(pid) {
   const p = store.profiles.find(p => p.id === pid);
   const ses = session.fromPartition(`persist:profile-${pid}`);
   ses.setUserAgent(profileUA(pid), (p && p.lang) || undefined);
-  if (p && p.proxy && p.proxy.server) ses.setProxy({ proxyRules: p.proxy.server }).catch(() => {});
-  else ses.setProxy({ mode: 'system' }).catch(() => {});
+  netReady[pid] = setSessionProxy(ses, proxyFor(pid), p && p.bypass).catch(() => {});
+  return netReady[pid];
+}
+// Stops video-call technology (WebRTC) from revealing the real IP address while a proxy is in use.
+const guardWebRTC = (wc, pid) => { const p = store.profiles.find(p => p.id === pid); wc.setWebRTCIPHandlingPolicy(proxyFor(pid) || (p && p.strictRtc) ? 'disable_non_proxied_udp' : 'default_public_interface_only'); };
+// The page preload asks, before any script of a page runs, whether the account wants the anti-fingerprint layer.
+ipcMain.on('tn:fp', e => {
+  const t = [...tabs.values(), ...liveTiles()].find(t => t.view && !t.view.webContents.isDestroyed() && t.view.webContents === e.sender);
+  const p = t && store.profiles.find(p => p.id === t.profileId);
+  e.returnValue = !p || p.antiFp !== false;
+});
+const allowHttp = new Set(), upgraded = new Set(), downloads = [];
+let blockedCount = 0;
+function protect(ses) {
+  ses.webRequest.onBeforeRequest((d, cb) => {
+    let u; try { u = new URL(d.url); } catch { return cb({}); }
+    if (store.settings.blockTrackers && d.resourceType !== 'mainFrame' && sec.isTracker(u.hostname)) { blockedCount++; return cb({ cancel: true }); }
+    if (store.settings.httpsOnly && d.resourceType === 'mainFrame' && u.protocol === 'http:' && !allowHttp.has(u.hostname) && !sec.isLocalHost(u.hostname)) {
+      upgraded.add(u.hostname); u.protocol = 'https:'; return cb({ redirectURL: u.href });
+    }
+    if (store.settings.blockTrackers && d.resourceType === 'mainFrame' && d.method === 'GET') {
+      const clean = sec.stripTracking(d.url);
+      if (clean !== d.url) return cb({ redirectURL: clean });
+    }
+    cb({});
+  });
+  ses.webRequest.onBeforeSendHeaders((d, cb) => {
+    if (store.settings.blockTrackers) { d.requestHeaders.DNT = '1'; d.requestHeaders['Sec-GPC'] = '1'; }
+    cb({ requestHeaders: sec.fixHints(d.requestHeaders) });
+  });
+  ses.on('will-download', (e, item) => {
+    const name = item.getFilename();
+    if (locked) return e.preventDefault();
+    if (sec.isRisky(name) && dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Cancel', 'Download anyway'], defaultId: 0, cancelId: 0,
+      title: 'Risky file', message: `"${name}" can run programs on your computer.`, detail: 'Download it only if you trust the website.' }) !== 1) return e.preventDefault();
+    const d = { id: crypto.randomUUID(), name, state: 'downloading', path: '' };
+    downloads.unshift(d); if (downloads.length > 50) downloads.length = 50;
+    item.once('done', (_e, state) => { d.state = state; d.path = item.getSavePath(); });
+  });
 }
 function getSession(pid) {
   const ses = session.fromPartition(`persist:profile-${pid}`);
   if (!configured.has(pid)) {
     configured.add(pid);
     applyNetwork(pid); // the account's own user agent / language / proxy
-    for (const p of store.extensions) ses.loadExtension(p, { allowFileAccess: true }).catch(() => {});
+    protect(ses);
+    for (const p of store.extensions) (ses.extensions || ses).loadExtension(p, { allowFileAccess: true }).catch(() => {});
     const ok = ['fullscreen', 'clipboard-sanitized-write'];
     ses.setPermissionRequestHandler((_wc, perm, cb) => cb(ok.includes(perm)));
     ses.setPermissionCheckHandler((_wc, perm) => ok.includes(perm));
+    try { ses.setDevicePermissionHandler(() => false); ses.setDisplayMediaRequestHandler((_r, cb) => cb({})); } catch {}
   }
   return ses;
+}
+const loadWhenReady = (wc, pid, url) => (netReady[pid] || Promise.resolve()).then(() => { if (!wc.isDestroyed()) return wc.loadURL(url); }).catch(() => {});
+// Offers plain http when a site has no working https.
+function httpFallback(wc, code, url, isMain) {
+  if (!isMain || code === -3 || !win) return;
+  let u; try { u = new URL(url); } catch { return; }
+  if (u.protocol !== 'https:' || !upgraded.has(u.hostname)) return;
+  upgraded.delete(u.hostname);
+  dialog.showMessageBox(win, { type: 'warning', buttons: ['Cancel', 'Open anyway'], defaultId: 0, cancelId: 0, title: 'Not secure',
+    message: `${u.hostname} has no secure (https) connection.`, detail: 'Others on the network could read what you send.' }).then(r => {
+    if (r.response !== 1 || wc.isDestroyed()) return;
+    allowHttp.add(u.hostname); u.protocol = 'http:'; wc.loadURL(u.href).catch(() => {});
+  });
 }
 function recordHistory(pid, title, url) {
   if (!isWeb(url)) return;
@@ -162,53 +327,86 @@ const newerVersion = (a, b) => {
 const upd = { state: 'idle', version: null, percent: 0, auto: false, error: null };
 function publicProfile(p) {
   return { id: p.id, name: p.name, color: p.color, type: p.type, ua: p.ua, lang: p.lang, notes: p.notes,
-    proxy: p.proxy ? { server: p.proxy.server, user: p.proxy.user, hasPass: !!p.proxy.pass } : null };
+    bypass: p.bypass || '', antiFp: p.antiFp !== false, strictRtc: p.strictRtc === true, wipeOnExit: p.wipeOnExit === true,
+    vpnId: p.vpnId || '', proxy: p.proxy ? { server: p.proxy.server, user: p.proxy.user, hasPass: !!p.proxy.pass } : null };
 }
 function tabInfo(t) {
   const h = t.view.webContents.navigationHistory;
-  return { id: t.id, device: t.device, title: t.title, favicon: t.favicon, loading: t.loading, external: !!t.win,
-    url: t.url.startsWith('file:') ? '' : t.url, canBack: h.canGoBack(), canForward: h.canGoForward() };
+  return { id: t.id, device: t.device, title: t.title, favicon: t.favicon, loading: t.loading, external: !!t.win, app: t.appName,
+    url: t.url.startsWith('file:') ? '' : t.url, bookmarked: store.bookmarks.some(b => b.url === t.url), canBack: h.canGoBack(), canForward: h.canGoForward() };
 }
+function allApps() {
+  return [...Object.entries(PLATFORM_APPS).map(([key, v]) => ({ key, name: v.name, url: v.url })),
+    ...store.apps.map(a => ({ key: a.id, name: a.name, url: a.url, view: a.view, pid: a.pid || '', custom: true }))];
+}
+const getApp = key => allApps().find(a => a.key === key) || null;
 function snapshot() {
+  if (locked) return { locked: true, version: VERSION, mode: 'browse', profiles: [], extensions: [], counts: {}, settings: store.settings, update: { ...upd, url: RELEASES_URL },
+    engines: [], apps: [], openApps: [], activeAppId: null, tabs: [], bookmarks: [], vpn: { servers: [], active: '' }, hasPin: true, play: { tiles: [], max: LIST_MAX, live: 0, limit: PLAY_MAX, mobile: false } };
   const counts = {};
-  for (const t of tabs.values()) counts[t.profileId] = (counts[t.profileId] || 0) + 1;
-  const mine = [...tabs.values()].filter(t => t.profileId === activeProfileId);
+  for (const t of tabs.values()) if (!t.embed) counts[t.profileId] = (counts[t.profileId] || 0) + 1;
+  const mine = [...tabs.values()].filter(t => t.profileId === activeProfileId && !t.embed);
   return {
-    version: app.getVersion(), mode, profiles: store.profiles.map(publicProfile), extensions: store.extensions, counts,
+    version: VERSION, mode, profiles: store.profiles.map(publicProfile), extensions: store.extensions, counts,
     settings: store.settings, update: { ...upd, url: RELEASES_URL },
+    engines: Object.entries(ENGINES).map(([key, v]) => ({ key, name: v.name })),
+    apps: allApps(), bookmarks: store.bookmarks, locked: false, hasPin: !!store.lock, blocked: blockedCount,
+    vpn: { active: store.vpn.active, servers: store.vpn.servers.map(v => ({ id: v.id, name: v.name, server: v.server, user: v.user })) },
+    appDevice: appDeviceFor(activeProfileId),
+    openApps: [...tabs.values()].filter(t => t.embed).map(t => { const wc = t.view.webContents, nh = wc.navigationHistory;
+      return { id: t.id, key: t.app, pid: t.profileId, device: t.appDev, title: t.title, loading: t.loading, mobile: !!t.mobile, wide: !!t.wide,
+        canBack: nh.canGoBack(), canForward: nh.canGoForward(), muted: wc.isAudioMuted(), zoom: Math.round(wc.getZoomFactor() * 100) }; }),
+    activeAppId: activeAppTabId,
     activeProfileId, activeTabId: activeTabByProfile[activeProfileId] || null,
     tabs: mine.map(tabInfo),
-    play: { profileId: play.profileId, mobile: play.mobile, max: PLAY_MAX,
-      tiles: [...play.tiles.values()].map(t => ({ id: t.id, url: t.url, title: t.title, loading: t.loading, muted: t.muted })) }
+    play: { profileId: play.profileId, mobile: play.mobile, max: LIST_MAX, live: liveTiles().length, limit: playLimit(),
+      focusId: play.focusId || null,
+      tiles: [...play.tiles.values()].map(t => { const wc = t.view && !t.view.webContents.isDestroyed() ? t.view.webContents : null, nh = wc && wc.navigationHistory;
+        return { id: t.id, url: t.url, title: t.title, loading: t.loading, muted: t.muted, live: !!t.view, canBack: !!(nh && nh.canGoBack()), canForward: !!(nh && nh.canGoForward()) }; }) }
   };
 }
-function push() { if (win && !win.isDestroyed()) win.webContents.send('state', snapshot()); }
+let pushTimer = null, pushedAt = 0;
+function pushNow() { pushTimer = null; pushedAt = Date.now(); if (win && !win.isDestroyed()) win.webContents.send('state', snapshot()); pushPanel(); }
+// Many pages change title and loading state at once; the screen is redrawn at most once every 80 ms.
+function push() { if (pushTimer) return; const wait = pushedAt + 80 - Date.now(); if (wait <= 0) pushNow(); else pushTimer = setTimeout(pushNow, wait); }
 function twState(t) {
-  const h = t.view.webContents.navigationHistory;
-  return { url: t.url.startsWith('file:') ? '' : t.url, title: t.title, loading: t.loading, canBack: h.canGoBack(), canForward: h.canGoForward() };
+  const wc = t.view.webContents, h = wc.navigationHistory;
+  return { url: t.url.startsWith('file:') ? '' : t.url, title: t.title, app: t.wide ? '' : t.appName, loading: t.loading, canBack: h.canGoBack(), canForward: h.canGoForward(),
+    device: t.device, muted: wc.isAudioMuted(), pinned: !!(t.win && !t.win.isDestroyed() && t.win.isAlwaysOnTop()), zoom: Math.round(wc.getZoomFactor() * 100) };
 }
 function pushTW(t) { if (t.win && !t.win.isDestroyed()) t.win.webContents.send('tw:state', twState(t)); }
-function touch(t) { push(); pushTW(t); if (t.win && !t.win.isDestroyed()) t.win.setTitle(`${t.title || 'Tabnest'} - Tabnest`); }
+function touch(t) { push(); pushTW(t); if (t.win && !t.win.isDestroyed()) t.win.setTitle(t.app ? t.appName : `${t.title || 'Tabnest'} - Tabnest`); }
 
 /* ---------- views: layout of the in-app tab and the Play tiles ---------- */
 function layout() {
   if (!win || !shownTab) return;
-  const [w, h] = win.getContentSize();
-  shownTab.view.setBounds(htmlFullscreen
-    ? { x: 0, y: 0, width: w, height: h }
-    : { x: sidebarW, y: TOP_H, width: Math.max(0, w - sidebarW), height: Math.max(0, h - TOP_H) });
+  const [w, h] = win.getContentSize(), t = shownTab;
+  if (htmlFullscreen) return t.view.setBounds({ x: 0, y: 0, width: w, height: h });
+  if (t.embed) { // an app inside the window: full width, or a phone-wide column for a phone user agent
+    const aw = Math.max(0, w - sidebarW), ah = Math.max(0, h - APP_BAR), bw = t.mobile ? Math.min(aw, 430) : aw;
+    const b = { x: sidebarW + Math.round((aw - bw) / 2), y: APP_BAR, width: bw, height: ah };
+    t.view.setBounds(b);
+    if (t.mobile && b.width > 50 && b.height > 50 && (t.emuW !== b.width || t.emuH !== b.height)) { t.emuW = b.width; t.emuH = b.height; t.emu = phoneScreen(b.width, b.height, 0); emulate(t); }
+    else if (!t.mobile && t.emu) { t.emu = null; t.emuW = 0; t.emuH = 0; emulate(t); }
+    return;
+  }
+  t.view.setBounds({ x: sidebarW, y: TOP_H, width: Math.max(0, w - sidebarW), height: Math.max(0, h - TOP_H) });
 }
 function detach() {
   if (shownTab) { try { win.contentView.removeChildView(shownTab.view); } catch {} shownTab = null; }
 }
 function refreshViews() {
   if (!win || win.isDestroyed()) return;
-  const want = mode === 'browse' && !overlayOpen ? tabs.get(activeTabByProfile[activeProfileId]) : null;
+  let want = null;
+  if (!overlayOpen && !locked) {
+    if (mode === 'browse') want = tabs.get(activeTabByProfile[activeProfileId]) || null;
+    else if (mode === 'app') want = tabs.get(activeAppTabId) || null;
+  }
   if (shownTab && shownTab !== want) detach();
   if (want && shownTab !== want && !want.win) { win.contentView.addChildView(want.view); shownTab = want; want.view.webContents.focus(); }
   layout();
-  for (const t of play.tiles.values()) {
-    const show = mode === 'play' && !overlayOpen && t.rect && t.rect.width > 20 && t.rect.height > 20;
+  for (const t of liveTiles()) {
+    const show = mode === 'play' && !overlayOpen && !locked && t.rect && t.rect.width > 20 && t.rect.height > 20;
     if (show) {
       if (!t.attached) { win.contentView.addChildView(t.view); t.attached = true; }
       t.view.setBounds(t.rect);
@@ -217,7 +415,7 @@ function refreshViews() {
 }
 function showTab(id) {
   const t = tabs.get(id);
-  if (t && !t.win) activeTabByProfile[t.profileId] = id;
+  if (t && !t.win && !t.embed) activeTabByProfile[t.profileId] = id;
   refreshViews(); push();
 }
 
@@ -226,8 +424,15 @@ function shortcuts(wc, tab) {
   wc.on('before-input-event', (e, i) => {
     if (i.type !== 'keyDown' || !(i.control || i.meta)) return;
     const k = i.key.toLowerCase(), cur = tab || tabs.get(activeTabByProfile[activeProfileId]);
-    if (k === 't') { e.preventDefault(); openTab(tab ? tab.profileId : activeProfileId, null, { external: true, device: cur && cur.device }); }
-    else if (k === 'w') { if (tab && tab.win) { e.preventDefault(); closeTab(tab.id); } }
+    if (locked) return e.preventDefault();
+    if (k === 'd' && cur) { e.preventDefault(); toggleBookmark(cur.id); }
+    else if ((k === '=' || k === '+' || k === '-' || k === '0') && cur) {
+      e.preventDefault();
+      const c = cur.view.webContents, z = k === '0' ? 1 : c.getZoomFactor() + (k === '-' ? -0.1 : 0.1);
+      c.setZoomFactor(Math.min(2, Math.max(0.5, Math.round(z * 10) / 10))); pushTW(cur);
+    }
+    else if (k === 't') { e.preventDefault(); openTab(tab ? tab.profileId : activeProfileId, null, { external: true, device: cur && !cur.app ? cur.device : undefined }); }
+    else if (k === 'w') { if (tab && (tab.win || tab.embed)) { e.preventDefault(); closeTab(tab.id); } }
     else if (k === 'r' && cur) { e.preventDefault(); cur.view.webContents.reload(); }
     else if (k === 'l') {
       e.preventDefault();
@@ -236,25 +441,53 @@ function shortcuts(wc, tab) {
     }
   });
 }
+function deviceUA(pid, m) {
+  const own = profileUA(pid);
+  const match = m === 'iphone' ? /iPhone/.test(own) : /Android.*Mobile/.test(own);
+  return match ? own : DEVICES[m].ua;
+}
+// Screen emulation is only safe once the page has a renderer (calling it earlier can close the app).
+function emulate(x) {
+  const wc = x.view.webContents;
+  if (!x.ready || wc.isDestroyed()) return;
+  if (x.emu) wc.enableDeviceEmulation(x.emu); else wc.disableDeviceEmulation();
+}
+const phoneScreen = (width, height, dpr) => ({ screenPosition: 'mobile', screenSize: { width, height }, viewPosition: { x: 0, y: 0 }, deviceScaleFactor: dpr, viewSize: { width, height }, scale: 1 });
 function setDevice(tab, m, reload = true) {
   const wc = tab.view.webContents, d = DEVICES[m];
   tab.device = m;
-  if (!d) { wc.disableDeviceEmulation(); wc.setUserAgent(profileUA(tab.profileId)); }
-  else {
-    wc.setUserAgent(d.ua);
-    wc.enableDeviceEmulation({ screenPosition: 'mobile', screenSize: { width: d.w, height: d.h }, viewPosition: { x: 0, y: 0 }, deviceScaleFactor: d.dpr, viewSize: { width: d.w, height: d.h }, scale: 1 });
-  }
+  wc.setUserAgent(d ? deviceUA(tab.profileId, m) : profileUA(tab.profileId));
+  tab.emu = d ? phoneScreen(d.w, d.h, d.dpr) : null;
+  emulate(tab);
   if (reload) wc.reload();
 }
+const PAGE_PRELOAD = path.join(__dirname, 'page-preload.js');
 function makeView(pid) {
-  return new WebContentsView({ webPreferences: { session: getSession(pid), contextIsolation: true, nodeIntegration: false, sandbox: true } });
+  return new WebContentsView({ webPreferences: { ...SAFE, session: getSession(pid), preload: PAGE_PRELOAD } });
+}
+// Which user agent an app uses: the account's own, or a phone / computer chosen for apps.
+function appUA(tab) {
+  const pid = tab.profileId, own = profileUA(pid);
+  if (tab.appDev === 'android') return deviceUA(pid, 'android');
+  if (tab.appDev === 'iphone') return deviceUA(pid, 'iphone');
+  if (tab.appDev === 'desktop') return isMobileUA(own) ? DEFAULT_UA : own;
+  return own;
+}
+function applyAppDevice(tab, reload = true) {
+  const wc = tab.view.webContents, ua = appUA(tab);
+  wc.setUserAgent(ua);
+  tab.mobile = isMobileUA(ua); tab.emu = null; tab.emuW = 0; tab.emuH = 0;
+  emulate(tab);
+  if (shownTab === tab) layout();
+  if (reload) wc.reload();
 }
 // A separate, small window for an extra tab. Its size follows the account's user agent
 // (phone-sized for a mobile user agent, a compact desktop window otherwise).
 function createTabWindow(tab, device) {
   const d = DEVICES[device];
   let w = 1040, h = 720;
-  if (d) { w = d.w; h = d.h; } else if (isMobileUA(profileUA(tab.profileId))) { w = 412; h = 860; }
+  if (tab.app && !tab.wide) { w = d ? d.w : 412; h = d ? d.h : 860; }
+  else if (d) { w = d.w; h = d.h; } else if (isMobileUA(profileUA(tab.profileId))) { w = 412; h = 860; }
   const wa = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
   w = Math.min(w, wa.width - 40); h = Math.min(h, wa.height - 40 - TAB_BAR);
   const n = extCount++ % 8;
@@ -262,14 +495,20 @@ function createTabWindow(tab, device) {
     width: w, height: h + TAB_BAR, useContentSize: true, minWidth: 320, minHeight: 300,
     x: Math.max(wa.x, wa.x + wa.width - w - 24 - n * 28), y: wa.y + 24 + n * 28,
     backgroundColor: '#0b0f17', title: 'Tabnest', icon: path.join(__dirname, 'icon.png'), autoHideMenuBar: true,
-    webPreferences: { preload: path.join(__dirname, 'tabwin-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true }
+    webPreferences: { ...SAFE, preload: path.join(__dirname, 'tabwin-preload.js') }
   });
   bw.setMenu(null);
   tab.win = bw;
   const fit = () => {
     if (bw.isDestroyed()) return;
     const [cw, ch] = bw.getContentSize();
-    tab.view.setBounds(tab.fs ? { x: 0, y: 0, width: cw, height: ch } : { x: 0, y: TAB_BAR, width: cw, height: Math.max(0, ch - TAB_BAR) });
+    const b = tab.fs ? { x: 0, y: 0, width: cw, height: ch } : { x: 0, y: TAB_BAR, width: cw, height: Math.max(0, ch - TAB_BAR) };
+    tab.view.setBounds(b);
+    if (tab.app && !tab.wide && b.width > 50 && b.height > 50 && (tab.emuW !== b.width || tab.emuH !== b.height)) { // the page sees a phone screen of exactly this size
+      tab.emuW = b.width; tab.emuH = b.height;
+      tab.emu = phoneScreen(b.width, b.height, 0);
+      emulate(tab);
+    }
   };
   tab.fit = fit;
   bw.contentView.addChildView(tab.view);
@@ -283,20 +522,29 @@ function createTabWindow(tab, device) {
   fit();
 }
 function openTab(pid, url, opts = {}) {
-  if (!store.profiles.find(p => p.id === pid)) return;
-  const hasMain = [...tabs.values()].some(t => t.profileId === pid && !t.win);
-  const external = hasMain || opts.external === true;
+  if (locked || !store.profiles.find(p => p.id === pid)) return;
+  const appDef = opts.app && getApp(opts.app);
+  const embed = !!appDef; // an app opens inside the main window, not in a separate one
+  const hasMain = [...tabs.values()].some(t => t.profileId === pid && !t.win && !t.embed);
+  const external = !embed && (hasMain || opts.external === true);
   const id = crypto.randomUUID();
   const view = makeView(pid);
-  const tab = { id, profileId: pid, view, win: null, fs: false, title: 'New tab', url: '', favicon: '', loading: false, device: 'desktop' };
+  const wide = !!appDef && appDef.view === 'desktop';
+  if (appDef) url = appDef.url;
+  const tab = { id, profileId: pid, view, win: null, fs: false, embed, title: appDef ? appDef.name : 'New tab', url: '', favicon: '', loading: false, device: 'desktop', app: appDef ? opts.app : '', appName: appDef ? appDef.name : '', appHome: appDef ? appDef.url : '', wide,
+    appDev: embed ? (wide ? 'desktop' : store.settings.appDevice) : '', mobile: false };
   tabs.set(id, tab);
   const wc = view.webContents;
   wc.setUserAgent(profileUA(pid)); // every tab of this account runs under its user agent
-  if (opts.device && Object.hasOwn(DEVICES, opts.device) && opts.device !== 'desktop') setDevice(tab, opts.device, false);
+  guardWebRTC(wc, pid);
+  wc.on('did-fail-load', (_e, code, _d, u, main) => httpFallback(wc, code, u, main));
+  if (embed) applyAppDevice(tab, false); // the app runs under this account's user agent (or the phone chosen for apps)
+  else if (opts.device && Object.hasOwn(DEVICES, opts.device) && opts.device !== 'desktop') setDevice(tab, opts.device, false);
   wc.setWindowOpenHandler(d => {
     if (d.disposition === 'new-window' && d.features) // login pop-ups keep their opener
-      return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } } };
-    if (isWeb(d.url)) openTab(pid, d.url, { external: true, device: tab.device });
+      return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, webPreferences: { ...SAFE, session: getSession(pid), preload: PAGE_PRELOAD } } };
+    if (tab.app && isWeb(d.url)) wc.loadURL(d.url).catch(() => {}); // an app stays one window
+    else if (isWeb(d.url)) openTab(pid, d.url, { external: true, device: tab.device });
     return { action: 'deny' };
   });
   wc.on('will-navigate', (e, u) => { if (!isWeb(u)) e.preventDefault(); });
@@ -307,17 +555,19 @@ function openTab(pid, url, opts = {}) {
     touch(tab);
   });
   wc.on('page-favicon-updated', (_e, f) => { tab.favicon = isWeb(f[0] || '') ? f[0] : ''; touch(tab); });
+  wc.on('dom-ready', () => { tab.ready = true; emulate(tab); });
   wc.on('did-start-loading', () => { tab.loading = true; touch(tab); });
   wc.on('did-stop-loading', () => { tab.loading = false; touch(tab); });
   wc.on('did-navigate', (_e, u) => { tab.url = u; recordHistory(pid, tab.title, u); touch(tab); });
   wc.on('did-navigate-in-page', (_e, u, main) => { if (main) { tab.url = u; touch(tab); } });
   wc.on('enter-html-full-screen', () => {
     if (tab.win && !tab.win.isDestroyed()) { tab.fs = true; tab.win.setFullScreen(true); tab.fit(); }
-    else { htmlFullscreen = true; win.setFullScreen(true); layout(); }
+    else if (shownTab === tab) { htmlFullscreen = true; win.setFullScreen(true); layout(); }
+    else wc.executeJavaScript('document.exitFullscreen&&document.exitFullscreen()').catch(() => {}); // a hidden page cannot take over the screen
   });
   wc.on('leave-html-full-screen', () => {
     if (tab.win && !tab.win.isDestroyed()) { tab.fs = false; tab.win.setFullScreen(false); tab.fit(); }
-    else { htmlFullscreen = false; win.setFullScreen(false); layout(); }
+    else if (htmlFullscreen) { htmlFullscreen = false; if (win && !win.isDestroyed()) win.setFullScreen(false); layout(); }
   });
   wc.on('render-process-gone', (_e, d) => { // a crashed tab comes back by itself
     logCrash('tab render-process-gone: ' + d.reason);
@@ -339,19 +589,22 @@ function openTab(pid, url, opts = {}) {
   });
   shortcuts(wc, tab);
   if (external) createTabWindow(tab, opts.device);
-  if (url && isWeb(url)) wc.loadURL(url).catch(() => {}); else wc.loadURL(pathToFileURL(NEWTAB).href).catch(() => {});
-  if (!external) { activeTabByProfile[pid] = id; if (pid === activeProfileId) showTab(id); else push(); }
+  loadWhenReady(wc, pid, url && isWeb(url) ? url : newtabUrl());
+  if (embed) { activeAppTabId = id; mode = 'app'; refreshViews(); push(); }
+  else if (!external) { activeTabByProfile[pid] = id; if (pid === activeProfileId) showTab(id); else push(); }
   else push();
 }
 function dropTab(t) {
   if (!tabs.has(t.id)) return;
   if (shownTab === t) detach();
+  if (activeAppTabId === t.id) activeAppTabId = null;
   tabs.delete(t.id);
   try { t.view.webContents.close(); } catch {}
   push();
 }
 function destroyTab(t) {
   if (shownTab === t) detach();
+  if (activeAppTabId === t.id) activeAppTabId = null;
   tabs.delete(t.id);
   try { t.view.webContents.close(); } catch {}
   if (t.win && !t.win.isDestroyed()) t.win.destroy();
@@ -359,13 +612,31 @@ function destroyTab(t) {
 function closeTab(id) {
   const t = tabs.get(id);
   if (!t) return;
+  if (t.embed) { destroyTab(t); refreshViews(); push(); return; }
   if (t.win) { if (!t.win.isDestroyed()) t.win.close(); else dropTab(t); return; }
-  t.view.webContents.loadURL(pathToFileURL(NEWTAB).href).catch(() => {}); // the in-app tab just goes back to the start page
+  t.view.webContents.loadURL(newtabUrl()).catch(() => {}); // the in-app tab just goes back to the start page
+}
+// Which user agent apps use: the account's own (Auto), or a chosen phone / computer.
+function appDeviceFor(pid) {
+  const pref = store.settings.appDevice;
+  if (pref === 'android' || pref === 'iphone' || pref === 'desktop') return pref;
+  return isMobileUA(pid ? profileUA(pid) : DEFAULT_UA) ? (/iPhone|iPad|iPod/i.test(profileUA(pid)) ? 'iphone' : 'android') : 'desktop';
+}
+function openApp(pid, key) {
+  const def = getApp(key);
+  if (def && def.pid) { // this app has its own connection
+    if (!store.profiles.some(p => p.id === def.pid)) return;
+    pid = def.pid;
+  }
+  if (!pid || !def) return;
+  const old = [...tabs.values()].find(t => t.profileId === pid && t.app === key && t.embed);
+  if (old) { activeAppTabId = old.id; mode = 'app'; refreshViews(); push(); return; } // one app per account: just show it
+  openTab(pid, null, { app: key });
 }
 function selectProfile(pid) {
   if (!store.profiles.find(p => p.id === pid)) return;
   activeProfileId = pid; mode = 'browse';
-  const main = [...tabs.values()].find(t => t.profileId === pid && !t.win);
+  const main = [...tabs.values()].find(t => t.profileId === pid && !t.win && !t.embed);
   if (!main) return openTab(pid, null, { external: false });
   showTab(main.id);
 }
@@ -375,37 +646,173 @@ const VIDEO = `(()=>{let b=null,m=0;for(const v of document.querySelectorAll('vi
 const sendKey = (wc, key) => { try { wc.sendInputEvent({ type: 'keyDown', keyCode: key }); wc.sendInputEvent({ type: 'keyUp', keyCode: key }); } catch {} };
 function tileDevice(t, reload) {
   const wc = t.view.webContents;
-  wc.setUserAgent(play.mobile ? DEVICES.android.ua : profileUA(t.profileId));
-  if (play.mobile && t.rect && t.rect.width > 20 && t.rect.height > 20) {
-    const s = { width: t.rect.width, height: t.rect.height };
-    wc.enableDeviceEmulation({ screenPosition: 'mobile', screenSize: s, viewPosition: { x: 0, y: 0 }, deviceScaleFactor: 0, viewSize: s, scale: 1 });
-  } else wc.disableDeviceEmulation();
+  wc.setUserAgent(play.mobile ? deviceUA(t.profileId, 'android') : profileUA(t.profileId));
+  t.emu = play.mobile && t.rect && t.rect.width > 20 && t.rect.height > 20 ? phoneScreen(t.rect.width, t.rect.height, 0) : null;
+  emulate(t);
   if (reload) wc.reload();
+}
+// Videos start a few at a time: loading dozens together can run the computer out of memory.
+const queue = [];
+let starting = 0;
+const playLimit = () => Math.max(6, Math.min(PLAY_MAX, Math.floor(os.totalmem() / 2 ** 30) * 3));
+function pump() {
+  while (starting < 3 && queue.length) {
+    const t = queue.shift();
+    if (!play.tiles.has(t.id) || !t.view) continue;
+    starting++;
+    let done = false;
+    const next = () => { if (done) return; done = true; clearTimeout(timer); starting--; pump(); };
+    const timer = setTimeout(next, 12000);
+    t.view.webContents.once('did-stop-loading', next);
+    loadWhenReady(t.view.webContents, t.profileId, t.url);
+  }
 }
 function addTile(pid, url) {
   const id = crypto.randomUUID();
+  play.tiles.set(id, { id, profileId: pid, view: null, url, title: '', loading: false, muted: true, rect: null, attached: false, seen: 0 });
+}
+// A video gets its page only when it is scrolled into view.
+function loadTile(t) {
+  const id = t.id, pid = t.profileId;
   const view = makeView(pid);
-  const t = { id, profileId: pid, view, url, title: '', loading: true, muted: true, rect: null, attached: false };
-  play.tiles.set(id, t);
+  Object.assign(t, { view, loading: true, ready: false, attached: false });
   const wc = view.webContents;
-  wc.setAudioMuted(true);
+  wc.setAudioMuted(t.muted);
   wc.setWindowOpenHandler(d => { if (isWeb(d.url)) wc.loadURL(d.url).catch(() => {}); return { action: 'deny' }; });
   wc.on('will-navigate', (e, u) => { if (!isWeb(u)) e.preventDefault(); });
   wc.on('page-title-updated', (_e, title) => { t.title = title; push(); });
+  wc.on('dom-ready', () => { t.ready = true; emulate(t); });
   wc.on('did-start-loading', () => { t.loading = true; push(); });
-  wc.on('did-stop-loading', () => { t.loading = false; push(); });
+  wc.on('did-stop-loading', () => {
+    t.loading = false; push();
+    if (play.focusId && play.focusId !== t.id) { t.hold = true; return; } // another video is enlarged: this one waits
+    wc.executeJavaScript(`(()=>{let n=0;const go=()=>{const v=${VIDEO};if(v){if(${t.id === play.focusId ? 'false' : 'true'})v.muted=true;v.play().catch(()=>{})}else if(++n<10)setTimeout(go,700)};go()})()`).catch(() => {});
+  });
   wc.on('did-navigate', (_e, u) => { t.url = u; push(); });
+  wc.on('did-navigate-in-page', (_e, u, main) => { if (main && isWeb(u)) { t.url = u; push(); } });
   wc.on('enter-html-full-screen', () => { wc.executeJavaScript('document.exitFullscreen&&document.exitFullscreen()').catch(() => {}); });
-  wc.on('render-process-gone', (_e, d) => { if (d.reason !== 'clean-exit' && play.tiles.has(id)) setTimeout(() => { try { wc.reload(); } catch {} }, 800); });
+  wc.on('render-process-gone', (_e, d) => {
+    logCrash('video render-process-gone: ' + d.reason);
+    t.crashes = (t.crashes || 0) + 1; // do not reload forever when memory is short
+    if (d.reason !== 'clean-exit' && t.crashes <= 2) setTimeout(() => { if (t.view === view) wc.reload(); }, 1500);
+    else { t.title = 'Stopped (low memory?)'; push(); }
+  });
   tileDevice(t, false);
-  wc.loadURL(url).catch(() => {});
+  guardWebRTC(wc, pid);
+  wc.on('did-fail-load', (_e, code, desc, u, main) => { if (main && code !== -3) { t.title = 'Could not load: ' + desc; push(); } httpFallback(wc, code, u, main); });
+  queue.push(t); pump();
 }
-function destroyTile(t) {
+function unloadTile(t) {
+  if (!t.view) return;
   if (t.attached) { try { win.contentView.removeChildView(t.view); } catch {} t.attached = false; }
-  play.tiles.delete(t.id);
-  try { t.view.webContents.close(); } catch {}
+  const view = t.view;
+  Object.assign(t, { view: null, ready: false, loading: false, emu: null });
+  try { view.webContents.close(); } catch {}
 }
-function clearPlay() { for (const t of [...play.tiles.values()]) destroyTile(t); play.profileId = null; }
+function destroyTile(t) { unloadTile(t); play.tiles.delete(t.id); }
+function clearPlay() { for (const t of [...play.tiles.values()]) destroyTile(t); play.profileId = null; play.focusId = null; setAuto(0); }
+// One video enlarged: the others pause (they keep their place) and carry on when it is closed.
+const PAUSE_JS = `(()=>{const v=${VIDEO}||document.querySelector('video');if(v&&!v.paused){v.pause();return true}return false})()`;
+const RESUME_JS = `(()=>{const v=${VIDEO}||document.querySelector('video');if(v){v.play().catch(()=>{});return true}return false})()`;
+function focusTile(id) {
+  const next = id && play.tiles.has(id) ? id : null;
+  if (next === play.focusId) return;
+  play.focusId = next;
+  for (const t of liveTiles()) {
+    if (!t.view || t.view.webContents.isDestroyed()) continue;
+    const wc = t.view.webContents;
+    if (next && t.id !== next) wc.executeJavaScript(PAUSE_JS, true).then(was => { if (was) t.hold = true; }).catch(() => {});
+    else if (!next && t.hold) { t.hold = false; wc.executeJavaScript(RESUME_JS, true).catch(() => {}); }
+  }
+}
+// Memory stays bounded: the videos seen longest ago and now off screen are closed first.
+function trimTiles() {
+  const off = liveTiles().filter(t => !(t.rect && t.rect.width > 20)).sort((a, b) => a.seen - b.seen);
+  for (let extra = liveTiles().length - playLimit(); extra > 0 && off.length; extra--) unloadTile(off.shift());
+}
+
+/* ---------- Play controls (main window and control panel) ---------- */
+const ENGAGE = ['like', 'unlike', 'follow', 'unfollow', 'share'];
+let ctlBusy = false;
+async function playCtl(action, ids) {
+  const list = liveTiles().filter(t => Array.isArray(ids) && ids.includes(t.id));
+  const result = { total: list.length, done: 0 };
+  const run = body => `(()=>{const v=${VIDEO}||document.querySelector('video');if(v){${body};return true}return false})()`;
+  const js = { play: 'v.play().catch(()=>{})', pause: 'v.pause()', toggle: 'v.paused?v.play().catch(()=>{}):v.pause()', rewind: 'v.currentTime-=10', forward: 'v.currentTime+=10' };
+  if (action === 'copy') {
+    if (list.length) clipboard.writeText(list.map(t => t.view.webContents.getURL() || t.url).join('\n'));
+    result.done = list.length; return result;
+  }
+  if (ENGAGE.includes(action)) { if (ctlBusy) return { ...result, busy: true }; ctlBusy = true; }
+  try {
+    for (const t of list) {
+      if (!t.view) continue;
+      const wc = t.view.webContents;
+      try {
+        if (action === 'mute' || action === 'unmute') { t.muted = action === 'mute'; wc.setAudioMuted(t.muted); }
+        else if (action === 'reload') wc.reload();
+        else if (action === 'back') { if (!wc.navigationHistory.canGoBack()) continue; wc.navigationHistory.goBack(); }
+        else if (action === 'next' || action === 'prev') { if (!await wc.executeJavaScript(pagectl.scroll(action === 'next' ? 1 : -1), true)) sendKey(wc, action === 'next' ? 'Down' : 'Up'); }
+        else if (ENGAGE.includes(action)) { if (!await wc.executeJavaScript(pagectl.press(action), true)) continue; }
+        else if (Object.hasOwn(js, action)) { if (!await wc.executeJavaScript(run(js[action]), true)) continue; }
+        else continue;
+        result.done++;
+      } catch {}
+    }
+  } finally { if (ENGAGE.includes(action)) ctlBusy = false; }
+  push();
+  return result;
+}
+
+// Auto scroll: moves the videos that are on screen to the next one every few seconds.
+const auto = { sec: 0, ids: null, timer: null };
+function setAuto(sec, ids) {
+  clearInterval(auto.timer);
+  auto.sec = [10, 20, 30, 60].includes(sec) ? sec : 0;
+  auto.ids = Array.isArray(ids) ? ids : null;
+  auto.timer = auto.sec ? setInterval(() => {
+    if (locked || mode !== 'play') return;
+    playCtl('next', liveTiles().filter(t => t.attached && (!auto.ids || auto.ids.includes(t.id))).map(t => t.id));
+  }, auto.sec * 1000) : null;
+}
+
+/* ---------- control panel window ---------- */
+let panel = null;
+const panelState = () => ({ auto: auto.sec, pinned: !!panel && panel.isAlwaysOnTop(), account: (store.profiles.find(p => p.id === play.profileId) || {}).name || '',
+  tiles: [...play.tiles.values()].map((t, i) => ({ id: t.id, n: i + 1, title: t.title || t.url, muted: t.muted, live: !!t.view })) });
+function pushPanel() { if (panel && !panel.isDestroyed() && !locked) panel.webContents.send('cp:state', panelState()); }
+function openPanel() {
+  if (panel && !panel.isDestroyed()) { if (panel.isMinimized()) panel.restore(); panel.show(); panel.focus(); return; }
+  panel = new BrowserWindow({
+    width: 380, height: 640, minWidth: 320, minHeight: 420, backgroundColor: '#0b0f17', title: 'Control panel', icon: path.join(__dirname, 'icon.png'), autoHideMenuBar: true,
+    webPreferences: { ...SAFE, preload: path.join(__dirname, 'panel-preload.js') }
+  });
+  panel.setMenu(null);
+  panel.setAlwaysOnTop(true, 'floating');
+  panel.on('closed', () => { panel = null; setAuto(0); });
+  panel.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  panel.webContents.on('will-navigate', e => e.preventDefault());
+  panel.loadFile(path.join(UI_DIR, 'panel.html')).catch(() => {});
+}
+const panelHandle = (ch, fn) => ipcMain.handle(ch, (e, ...a) => {
+  if (locked || !panel || panel.isDestroyed() || e.sender !== panel.webContents || !ownFrame(e)) return null;
+  return fn(...a);
+});
+panelHandle('cp:state', () => panelState());
+panelHandle('cp:ctl', (action, ids) => playCtl(String(action), ids));
+panelHandle('cp:auto', (sec, ids) => { setAuto(Number(sec), ids); pushPanel(); });
+panelHandle('cp:pin', () => { panel.setAlwaysOnTop(!panel.isAlwaysOnTop(), 'floating'); pushPanel(); });
+
+/* ---------- linked social accounts ---------- */
+const LOGIN = {
+  facebook: { url: 'https://www.facebook.com/login', site: 'https://www.facebook.com', cookie: 'c_user' },
+  instagram: { url: 'https://www.instagram.com/accounts/login/', site: 'https://www.instagram.com', cookie: 'sessionid' },
+  tiktok: { url: 'https://www.tiktok.com/login', site: 'https://www.tiktok.com', cookie: 'sessionid' },
+  youtube: { url: 'https://accounts.google.com/ServiceLogin?service=youtube', site: 'https://www.youtube.com', cookie: 'SAPISID' },
+  x: { url: 'https://x.com/i/flow/login', site: 'https://x.com', cookie: 'auth_token' },
+  linkedin: { url: 'https://www.linkedin.com/login', site: 'https://www.linkedin.com', cookie: 'li_at' }
+};
+const openLogin = p => openTab(p.id, LOGIN[p.type].url, { external: true });
 
 /* ---------- clearing data ---------- */
 async function clearProfile(pid, what, reload = true) {
@@ -419,7 +826,7 @@ async function clearProfile(pid, what, reload = true) {
       await ses.clearStorageData(); await ses.clearAuthCache();
       if (reload) {
         for (const t of tabs.values()) if (t.profileId === pid) t.view.webContents.reload();
-        for (const t of play.tiles.values()) if (t.profileId === pid) t.view.webContents.reload();
+        for (const t of liveTiles()) if (t.profileId === pid) t.view.webContents.reload();
       }
     }
   } catch {}
@@ -428,10 +835,14 @@ async function clearTarget(target, what, reload = true) {
   const ids = target === 'all' ? store.profiles.map(p => p.id) : store.profiles.some(p => p.id === target) ? [target] : [];
   for (const id of ids) await clearProfile(id, what, reload);
 }
-async function deleteProfile(pid) {
+const toBin = (kind, name, data) => store.trash.unshift({ id: crypto.randomUUID(), kind, name: String(name).slice(0, 100), time: Date.now(), data });
+// An account in the bin keeps its logins on disk until it is deleted for good.
+function deleteProfile(pid) {
+  const profile = store.profiles.find(p => p.id === pid);
+  if (!profile) return;
   for (const t of [...tabs.values()].filter(t => t.profileId === pid)) destroyTab(t);
   if (play.profileId === pid) clearPlay();
-  await clearProfile(pid, 'everything', false);
+  toBin('account', profile.name, { profile, history: store.history[pid] || [] });
   store.profiles = store.profiles.filter(p => p.id !== pid);
   delete store.history[pid]; delete activeTabByProfile[pid]; saveNow();
   if (activeProfileId === pid) {
@@ -439,6 +850,53 @@ async function deleteProfile(pid) {
     if (store.profiles.length) selectProfile(store.profiles[0].id);
   }
   refreshViews(); push();
+}
+function removeApp(id) {
+  const a = store.apps.find(a => a.id === id); if (!a) return;
+  for (const t of [...tabs.values()]) if (t.app === id) destroyTab(t);
+  toBin('app', a.name, a); store.apps = store.apps.filter(x => x !== a);
+}
+function removeBookmark(url) {
+  const b = store.bookmarks.find(b => b.url === url); if (!b) return;
+  toBin('bookmark', b.title, b); store.bookmarks = store.bookmarks.filter(x => x !== b);
+}
+async function removeServer(id) {
+  const v = serverById(id); if (!v) return;
+  // Accounts using this server keep the same address, so they never switch to the direct connection by surprise.
+  for (const p of store.profiles) if (p.vpnId === id) { p.vpnId = ''; if (!p.proxy) p.proxy = { server: v.server, user: v.user, pass: v.pass }; }
+  const was = store.vpn.active === id;
+  toBin('server', v.name, v); store.vpn.servers = store.vpn.servers.filter(x => x !== v);
+  if (was) { store.vpn.active = ''; await reconnect(); }
+}
+function removeHistory(pid, url) {
+  const list = store.history[pid] || [];
+  const gone = url ? list.filter(h => h.url === url) : list;
+  if (!gone.length) return;
+  const p = store.profiles.find(p => p.id === pid);
+  toBin('history', url ? gone[0].title : `History of ${p ? p.name : 'account'} (${gone.length})`, { pid, items: gone });
+  store.history[pid] = url ? list.filter(h => h.url !== url) : [];
+}
+function restore(id) {
+  const t = store.trash.find(t => t.id === id); if (!t) return 'missing';
+  const d = t.data;
+  if (t.kind === 'account') { store.profiles.push(d.profile); store.history[d.profile.id] = d.history; }
+  else if (t.kind === 'app') store.apps.push(d);
+  else if (t.kind === 'bookmark') store.bookmarks.unshift(d);
+  else if (t.kind === 'server') store.vpn.servers.push(d);
+  else if (t.kind === 'history') {
+    if (!store.profiles.some(p => p.id === d.pid)) return 'account';
+    store.history[d.pid] = [...d.items, ...(store.history[d.pid] || [])].sort((a, b) => b.time - a.time).slice(0, 200);
+  }
+  store.trash = store.trash.filter(x => x !== t);
+  return 'ok';
+}
+// Permanent: wipes the disk data of accounts that are in the bin. id '' = the whole bin.
+async function purge(id) {
+  for (const t of store.trash.filter(t => !id || t.id === id)) {
+    if (t.kind === 'account') await clearProfile(t.data.profile.id, 'everything', false);
+    store.trash = store.trash.filter(x => x !== t);
+  }
+  saveNow();
 }
 
 /* ---------- updates ---------- */
@@ -458,7 +916,7 @@ async function githubCheck(manual) {
     const r = await net.fetch(`https://api.github.com/repos/${GH.owner}/${GH.repo}/releases/latest`, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Tabnest' } });
     if (!r.ok) throw new Error('GitHub answered ' + r.status);
     const j = await r.json(), v = String(j.tag_name || '').replace(/^v/i, '');
-    if (v && newerVersion(v, app.getVersion())) { setUpd({ state: 'available', version: v, error: null }); announce(v, false); }
+    if (v && newerVersion(v, VERSION)) { setUpd({ state: 'available', version: v, error: null }); announce(v, false); }
     else setUpd({ state: 'none', error: null });
   } catch (err) { setUpd({ state: manual ? 'error' : 'idle', error: String(err && err.message || err) }); }
 }
@@ -491,56 +949,144 @@ function setupUpdater() {
 }
 
 /* ---------- IPC (only the app's own UI may call these) ---------- */
+// A call is accepted only from the top frame of the app's own page (never from a website or a sub-frame).
+const ownFrame = e => { try { return !!e.senderFrame && e.senderFrame === e.sender.mainFrame && e.senderFrame.url.startsWith('file:'); } catch { return false; } };
 const handle = (ch, fn) => ipcMain.handle(ch, (e, ...a) => {
-  if (!win || e.sender !== win.webContents) throw new Error('Forbidden');
+  if (!win || e.sender !== win.webContents || !ownFrame(e)) throw new Error('Forbidden');
+  if (locked && !['state:get', 'app:ready', 'lock:unlock', 'ui:metrics'].includes(ch)) return null;
   return fn(...a);
 });
 const str = (v, n) => String(v == null ? '' : v).slice(0, n);
 handle('state:get', () => snapshot());
 handle('app:ready', () => { clearTimeout(uiReadyTimer); });
-handle('mode:set', m => { if (m === 'play' || m === 'browse') { mode = m; refreshViews(); push(); } });
+handle('mode:set', m => { if (['browse', 'play', 'app', 'web', 'vpn'].includes(m)) { mode = m; refreshViews(); push(); } });
 handle('ui:overlay', open => { overlayOpen = !!open; refreshViews(); });
 handle('ui:metrics', m => { const w = Number(m && m.sidebar); if (w >= 48 && w <= 400) { sidebarW = Math.round(w); layout(); } });
-handle('profile:save', (id, d) => {
+handle('profile:save', async (id, d) => {
   d = d && typeof d === 'object' ? d : {};
   const name = str(d.name, 24).trim();
   if (!name) return 'name';
-  const srv = normalizeProxy(d.proxyServer);
-  if (srv === null) return 'proxy';
+  const cfg = await readProxy(d.proxy);
+  if (cfg && cfg.error) return cfg.error;
   let p = id ? store.profiles.find(p => p.id === id) : null;
   if (id && !p) return 'missing';
   const isNew = !p;
   if (isNew) p = { id: crypto.randomUUID(), proxy: null };
-  const before = JSON.stringify([p.ua, p.lang, p.proxy && p.proxy.server, p.proxy && p.proxy.user, p.proxy && p.proxy.pass]);
+  const before = JSON.stringify([p.ua, p.vpnId, p.lang, p.bypass, p.strictRtc, p.antiFp, p.proxy && p.proxy.server, p.proxy && p.proxy.user, p.proxy && p.proxy.pass]);
   p.name = name;
   p.color = COLOR_RE.test(d.color) ? d.color : '#7c8cff';
   p.type = Object.hasOwn(PLATFORMS, d.type) ? d.type : 'other';
   p.ua = cleanUA(d.ua); p.lang = cleanLang(d.lang); p.notes = str(d.notes, 200);
-  if (srv) {
-    const prev = p.proxy || {};
-    const user = str(d.proxyUser, 100);
-    p.proxy = { server: srv, user, pass: !user ? '' : d.proxyPass === undefined || d.proxyPass === null ? prev.pass || '' : encPass(str(d.proxyPass, 200)) };
+  p.vpnId = serverById(d.vpnId) ? d.vpnId : '';
+  p.bypass = cleanBypass(d.bypass !== undefined ? d.bypass : p.bypass);
+  p.antiFp = d.antiFp !== undefined ? d.antiFp !== false : p.antiFp !== false;
+  p.strictRtc = d.strictRtc !== undefined ? d.strictRtc === true : p.strictRtc === true;
+  p.wipeOnExit = d.wipeOnExit !== undefined ? d.wipeOnExit === true : p.wipeOnExit === true;
+  if (cfg) {
+    const keep = cfg.pass === null && p.proxy && p.proxy.server === cfg.server && p.proxy.user === cfg.user;
+    p.proxy = { server: cfg.server, user: cfg.user, pass: keep ? p.proxy.pass : cfg.user ? encPass(cfg.pass || '') : '' };
   } else p.proxy = null;
   if (isNew) store.profiles.push(p);
-  saveNow();
-  if (isNew) { activeProfileId = p.id; mode = 'browse'; openTab(p.id, PLATFORMS[p.type] || null, { external: false }); }
+  ualib.consume(store, p.ua); saveNow();
+  if (isNew) { activeProfileId = p.id; mode = 'browse';
+    openTab(p.id, PLATFORMS[p.type] || null, { external: false }); }
   else {
-    if (configured.has(p.id)) applyNetwork(p.id);
-    const after = JSON.stringify([p.ua, p.lang, p.proxy && p.proxy.server, p.proxy && p.proxy.user, p.proxy && p.proxy.pass]);
-    if (after !== before) {
-      for (const t of tabs.values()) if (t.profileId === p.id) {
-        if (t.device === 'desktop') t.view.webContents.setUserAgent(profileUA(p.id));
-        t.view.webContents.reload();
-      }
-      for (const t of play.tiles.values()) if (t.profileId === p.id) tileDevice(t, true);
-    }
-    push();
+    const after = JSON.stringify([p.ua, p.vpnId, p.lang, p.bypass, p.strictRtc, p.antiFp, p.proxy && p.proxy.server, p.proxy && p.proxy.user, p.proxy && p.proxy.pass]);
+    if (after !== before) reapplyProfile(p); else push();
   }
   return 'ok';
 });
+// After the user agent, language or connection of an account changed: every page of it follows and reloads.
+function reapplyProfile(p) {
+  const ready = configured.has(p.id) ? applyNetwork(p.id) : Promise.resolve();
+  ready.then(() => {
+    for (const t of tabs.values()) if (t.profileId === p.id) {
+      const wc = t.view.webContents;
+      if (wc.isDestroyed()) continue;
+      if (t.embed) applyAppDevice(t, false); else if (t.device === 'desktop') wc.setUserAgent(profileUA(p.id));
+      guardWebRTC(wc, p.id);
+      wc.reload();
+    }
+    for (const t of liveTiles()) if (t.profileId === p.id) { guardWebRTC(t.view.webContents, p.id); tileDevice(t, true); }
+    push();
+  });
+}
+// Play: change the user agent from the top bar. The videos reload at once under the new one.
+handle('play:ua', (pid, ua) => {
+  const p = store.profiles.find(p => p.id === str(pid, 60));
+  if (!p) return false;
+  p.ua = cleanUA(ua); ualib.consume(store, p.ua); saveNow(); reapplyProfile(p); return true;
+});
+handle('ua:generate', (device, current) => {
+  const ua = ualib.fromApp(store, String(device).slice(0, 40), str(current, 500)) || uagen.generate(String(device).slice(0, 40), store.uaUses, str(current, 500));
+  refreshLatest().catch(() => {}); // in the background, so the button never waits for the internet
+  if (ua) { const k = uagen.useKey(ua); store.uaUses[k] = (store.uaUses[k] || 0) + 1; saveSoon(); }
+  return ua;
+});
+// Newest Chrome and Firefox versions are read online (a few seconds at most); without internet the built-in newest ones are used.
+let latestAt = 0;
+async function refreshLatest() {
+  if (Date.now() - latestAt < 6 * 3600 * 1000) return true;
+  const get = url => Promise.race([net.fetch(url, { headers: { 'User-Agent': DEFAULT_UA } }).then(r => r.ok ? r.json() : null), new Promise(ok => setTimeout(() => ok(null), 4000))]).catch(() => null);
+  const [ch, ff] = await Promise.all([get('https://versionhistory.googleapis.com/v1/chrome/platforms/win/channels/stable/versions'), get('https://product-details.mozilla.org/1.0/firefox_versions.json')]);
+  const num = v => String(v).split('.').map(n => +n || 0);
+  const newest = (ch && Array.isArray(ch.versions) ? ch.versions : []).map(v => String(v.version)).filter(v => /^\d+\.\d+\.\d+\.\d+$/.test(v))
+    .sort((a, b) => { const x = num(a), y = num(b); for (let i = 0; i < 4; i++) if (x[i] !== y[i]) return y[i] - x[i]; return 0; })[0];
+  const fox = ff && /^\d+/.test(String(ff.LATEST_FIREFOX_VERSION)) ? parseInt(ff.LATEST_FIREFOX_VERSION, 10) : 0;
+  if (newest || fox) { uagen.setLatest({ chrome: newest, firefox: fox || undefined }); latestAt = Date.now(); return true; }
+  return false;
+}
+handle('ua:update', async current => {
+  const online = await refreshLatest().catch(() => false);
+  const r = uagen.latestUA(str(current, 500));
+  return { ua: r.ua, changed: r.changed, online, chrome: uagen.LATEST.chrome, firefox: uagen.LATEST.firefox };
+});
+handle('ualib:get', k => { const l = ualib.list(store, k === 'uaApp' ? k : 'uaPool'); return { total: l.length, items: l.slice(0, 100) }; });
+handle('ualib:add', (k, t) => { const r = ualib.add(store, k === 'uaApp' ? k : 'uaPool', str(t, 20e6)); saveNow(); return r; });
+handle('ualib:del', (k, u) => { const key = k === 'uaApp' ? k : 'uaPool'; store[key] = ualib.list(store, key).filter(x => x !== u); saveNow(); });
+handle('ualib:update', async k => { await refreshLatest().catch(() => false); const n = ualib.update(store, k === 'uaApp' ? k : 'uaPool'); saveNow(); return n; });
+handle('mac:list', () => mac.list().then(adapters => ({ supported: process.platform === 'win32', adapters })).catch(() => ({ supported: true, adapters: [] })));
+handle('mac:random', () => mac.randomMac());
+handle('mac:set', (guid, value) => mac.set(str(guid, 40), str(value, 12)));
 handle('profile:select', id => selectProfile(id));
 handle('profile:delete', id => deleteProfile(id));
-handle('tab:new', url => { const cur = tabs.get(activeTabByProfile[activeProfileId]); openTab(activeProfileId, url ? normalize(url) : null, { external: true, device: cur && cur.device }); });
+handle('tab:new', url => { const cur = tabs.get(activeTabByProfile[activeProfileId]); openTab(activeProfileId, url ? normalize(url) : null, { external: true, device: cur && !cur.app ? cur.device : undefined }); });
+handle('app:open', (key, pid) => openApp(store.profiles.some(p => p.id === pid) ? pid : activeProfileId, String(key)));
+handle('apps:closeAll', () => { for (const t of [...tabs.values()]) if (t.embed) destroyTab(t); activeAppTabId = null; refreshViews(); push(); });
+// Show one open app (or the app list when id is empty).
+handle('app:show', id => {
+  const t = typeof id === 'string' ? tabs.get(id) : null;
+  activeAppTabId = t && t.embed ? t.id : null;
+  mode = 'app'; refreshViews(); push();
+});
+// Buttons of the bar above an open app.
+handle('app:ctl', (action, arg) => {
+  const t = tabs.get(activeAppTabId);
+  if (!t || !t.embed) return;
+  const wc = t.view.webContents, nh = wc.navigationHistory;
+  if (action === 'back') { if (nh.canGoBack()) nh.goBack(); }
+  else if (action === 'forward') { if (nh.canGoForward()) nh.goForward(); }
+  else if (action === 'reload') wc.reload();
+  else if (action === 'stop') wc.stop();
+  else if (action === 'home') wc.loadURL(t.appHome).catch(() => {});
+  else if (action === 'zoom') wc.setZoomFactor(Math.min(2, Math.max(0.5, Math.round((arg === 'in' ? wc.getZoomFactor() + 0.1 : arg === 'out' ? wc.getZoomFactor() - 0.1 : 1) * 10) / 10)));
+  else if (action === 'mute') wc.setAudioMuted(!wc.isAudioMuted());
+  else if (action === 'device') { if (!t.wide && ['auto', 'android', 'iphone', 'desktop'].includes(arg)) { t.appDev = arg; applyAppDevice(t, true); } }
+  else if (action === 'close') { destroyTab(t); refreshViews(); }
+  push();
+});
+// Search suggestions for the Web page (fetched here because the app page itself may not reach the network).
+handle('suggest', async (q, key) => {
+  q = str(q, 200).trim();
+  const e = ENGINES[Object.hasOwn(ENGINES, key) ? key : engineKey()];
+  if (!q || !e.suggest) return [];
+  try {
+    const r = await Promise.race([net.fetch(e.suggest + encodeURIComponent(q), { headers: { 'User-Agent': DEFAULT_UA } }), new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 3000))]);
+    if (!r.ok) return [];
+    const j = await r.json();
+    return (Array.isArray(j) && Array.isArray(j[1]) ? j[1] : []).filter(s => typeof s === 'string').slice(0, 8).map(s => s.slice(0, 120));
+  } catch { return []; }
+});
 handle('tab:close', id => closeTab(id));
 handle('tab:select', id => { const t = tabs.get(id); if (!t || t.profileId !== activeProfileId) return; if (t.win && !t.win.isDestroyed()) { if (t.win.isMinimized()) t.win.restore(); t.win.show(); t.win.focus(); } else showTab(id); });
 handle('tab:go', (id, input) => { const t = tabs.get(id), u = normalize(input); if (t && u) t.view.webContents.loadURL(u).catch(() => {}); });
@@ -565,71 +1111,291 @@ handle('clear:site', async id => {
 });
 handle('settings:set', (key, val) => {
   if (key === 'clearOnExit') { store.settings.clearOnExit = !!val; saveNow(); push(); }
-  else if (key === 'gpu') { store.settings.gpu = !!val; try { fs.unlinkSync(GPU_FLAG); } catch {} saveNow(); push(); }
+  else if (key === 'engine') { if (Object.hasOwn(ENGINES, val)) { store.settings.engine = val; saveNow(); push(); } }
+  else if (key === 'appDevice') { store.settings.appDevice = ['android', 'iphone', 'desktop'].includes(val) ? val : 'auto'; saveNow(); push(); }
+  else if (key === 'openMode') { store.settings.openMode = val === 'app' ? 'app' : 'web'; saveNow(); push(); }
+  else if (key === 'httpsOnly' || key === 'blockTrackers') { store.settings[key] = !!val; saveNow(); push(); }
+  else if (key === 'secureDns') { store.settings.secureDns = !!val; applyDns(); saveNow(); push(); }
+  else if (key === 'autoLock') { store.settings.autoLock = [5, 15, 30].includes(val) ? val : 0; saveNow(); push(); }
+  else if (key === 'gpu') { store.settings.gpu = !!val; try { fs.unlinkSync(GPU_FLAG); } catch {} try { fs.writeFileSync(PREFS_FILE, JSON.stringify({ gpu: !!val })); } catch {} saveNow(); push(); }
 });
 handle('update:check', () => checkUpdates(true));
 handle('update:install', () => { if (autoUpdater && upd.state === 'ready') autoUpdater.quitAndInstall(); });
 handle('update:open', () => shell.openExternal(RELEASES_URL));
-handle('play:add', (pid, urls) => {
+handle('play:add', (pid, urls, feed) => {
   if (!store.profiles.some(p => p.id === pid)) return { added: 0, error: 'account' };
   if (play.tiles.size && play.profileId !== pid) return { added: 0, error: 'mismatch' };
   play.profileId = pid;
-  let added = 0;
-  for (const raw of (Array.isArray(urls) ? urls : []).slice(0, PLAY_MAX)) {
-    if (play.tiles.size >= PLAY_MAX) break;
-    const u = normalize(str(raw, 2000));
-    if (!u || u.startsWith(SEARCH_PREFIX)) continue;
-    addTile(pid, u); added++;
+  let added = 0, skipped = 0;
+  for (const raw of (Array.isArray(urls) ? urls : []).slice(0, LIST_MAX)) {
+    if (play.tiles.size >= LIST_MAX) break;
+    const line = str(raw, 2000), found = /https?:\/\/[^\s"'<>]+/i.exec(line); // a pasted line may contain extra words
+    const u = normalize(found ? found[0] : line);
+    if (!u || isSearchUrl(u)) continue;
+    addTile(pid, u); added++; // the same link can be added again and again, each gets its own window
   }
   if (!play.tiles.size) play.profileId = null;
   push();
-  return { added, full: play.tiles.size >= PLAY_MAX };
+  return { added, skipped, full: play.tiles.size >= LIST_MAX };
 });
-handle('play:remove', id => { const t = play.tiles.get(id); if (t) { destroyTile(t); if (!play.tiles.size) play.profileId = null; push(); } });
+handle('play:remove', id => { const t = play.tiles.get(id); if (t) { if (play.focusId === t.id) play.focusId = null; destroyTile(t); if (!play.tiles.size) { play.profileId = null; setAuto(0); } push(); } });
 handle('play:clear', () => { clearPlay(); push(); });
 handle('play:layout', rects => {
   if (!Array.isArray(rects)) return;
+  let loaded = false;
   for (const r of rects) {
     const t = r && play.tiles.get(r.id);
     if (!t) continue;
     const rect = { x: Math.round(+r.x) || 0, y: Math.round(+r.y) || 0, width: Math.max(0, Math.round(+r.w) || 0), height: Math.max(0, Math.round(+r.h) || 0) };
     const resized = !t.rect || t.rect.width !== rect.width || t.rect.height !== rect.height;
     t.rect = rect;
-    if (resized && play.mobile) tileDevice(t, false);
+    if (rect.width > 20 && rect.height > 20 && mode === 'play') {
+      t.seen = Date.now();
+      if (!t.view) { loadTile(t); loaded = true; continue; }
+    }
+    if (t.view && resized && play.mobile) tileDevice(t, false);
   }
+  trimTiles();
   refreshViews();
+  if (loaded) push();
 });
-handle('play:mobile', on => { play.mobile = !!on; for (const t of play.tiles.values()) tileDevice(t, true); push(); });
-handle('play:ctl', (action, ids) => {
-  const list = [...play.tiles.values()].filter(t => Array.isArray(ids) && ids.includes(t.id));
-  const run = body => `(()=>{const v=${VIDEO};if(v){${body}}})()`;
-  for (const t of list) {
-    const wc = t.view.webContents;
-    if (action === 'play') wc.executeJavaScript(run('v.play().catch(()=>{})')).catch(() => {});
-    else if (action === 'pause') wc.executeJavaScript(run('v.pause()')).catch(() => {});
-    else if (action === 'mute') { t.muted = true; wc.setAudioMuted(true); }
-    else if (action === 'unmute') { t.muted = false; wc.setAudioMuted(false); }
-    else if (action === 'next') sendKey(wc, 'Down');
-    else if (action === 'prev') sendKey(wc, 'Up');
-    else if (action === 'reload') wc.reload();
-  }
-  push();
+handle('play:mobile', on => { play.mobile = !!on; for (const t of liveTiles()) tileDevice(t, true); push(); });
+handle('play:ctl', (action, ids) => playCtl(String(action), ids));
+handle('play:focus', id => { focusTile(typeof id === 'string' ? id : null); });
+// Fix a wrong video: open another link in one tile, or step back / forward inside it.
+handle('play:go', (id, input) => {
+  const t = play.tiles.get(String(id)), u = normalize(str(input, 2000).trim());
+  if (!t || !u || !isWeb(u)) return false;
+  t.url = u; t.title = '';
+  if (t.view) loadWhenReady(t.view.webContents, t.profileId, u);
+  push(); return true;
 });
+handle('play:nav', (id, dir) => {
+  const t = play.tiles.get(String(id)); if (!t || !t.view) return false;
+  const nh = t.view.webContents.navigationHistory;
+  if (dir === 'back' && nh.canGoBack()) nh.goBack(); else if (dir === 'forward' && nh.canGoForward()) nh.goForward(); else return false;
+  return true;
+});
+handle('panel:open', () => openPanel());
+handle('link:list', () => Promise.all(store.profiles.filter(p => Object.hasOwn(LOGIN, p.type)).map(async p => {
+  const l = LOGIN[p.type];
+  const found = await getSession(p.id).cookies.get({ url: l.site, name: l.cookie }).catch(() => []);
+  return { id: p.id, name: p.name, type: p.type, color: p.color, signedIn: found.length > 0 };
+})));
+handle('link:add', (type, name) => {
+  name = str(name, 24).trim();
+  if (!Object.hasOwn(LOGIN, type) || !name) return 'name';
+  const p = { id: crypto.randomUUID(), name, color: '#6f8cff', type, ua: '', lang: 'en-US,en;q=0.9', notes: '', vpnId: '', proxy: null };
+  store.profiles.push(p); saveNow(); push(); openLogin(p);
+  return 'ok';
+});
+handle('link:login', id => { const p = store.profiles.find(p => p.id === id); if (p && Object.hasOwn(LOGIN, p.type)) openLogin(p); });
+handle('link:logout', async id => { if (store.profiles.some(p => p.id === id)) await clearProfile(id, 'logins'); });
 handle('ext:add', async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Choose an unpacked extension folder', properties: ['openDirectory'] });
   if (r.canceled || !r.filePaths[0]) return '';
   const p = r.filePaths[0];
   if (!fs.existsSync(path.join(p, 'manifest.json')) || store.extensions.includes(p)) return 'invalid';
   store.extensions.push(p); saveNow();
-  for (const id of configured) session.fromPartition(`persist:profile-${id}`).loadExtension(p, { allowFileAccess: true }).catch(() => {});
+  for (const id of configured) (x => x.extensions || x)(session.fromPartition(`persist:profile-${id}`)).loadExtension(p, { allowFileAccess: true }).catch(() => {});
   push(); return 'ok';
 });
 handle('ext:remove', p => { store.extensions = store.extensions.filter(x => x !== p); saveNow(); push(); });
 
 // Toolbar of a separate tab window
-const twTab = e => [...tabs.values()].find(t => t.win && !t.win.isDestroyed() && t.win.webContents === e.sender);
+const twTab = e => locked ? undefined : [...tabs.values()].find(t => t.win && !t.win.isDestroyed() && t.win.webContents === e.sender);
+/* ---------- own apps and bookmarks ---------- */
+handle('app:save', async d => {
+  const name = str(d && d.name, 24).trim();
+  let url = str(d && d.url, 500).trim();
+  if (url && !/^[a-z]+:\/\//i.test(url)) url = 'https://' + url;
+  if (!name) return 'name';
+  if (!isWeb(url)) return 'url';
+  if (store.apps.length >= 100) return 'full';
+  const cfg = await readProxy(d.proxy);
+  if (cfg && cfg.error) return cfg.error;
+  let pid = '';
+  if (cfg || serverById(d.vpnId)) { // its own connection needs its own storage: a separate account
+    pid = crypto.randomUUID();
+    store.profiles.push({ id: pid, name, color: '#b36bff', type: 'other', ua: '', lang: '', notes: 'Made for an app', vpnId: cfg ? '' : d.vpnId,
+      proxy: cfg ? { server: cfg.server, user: cfg.user, pass: cfg.user ? encPass(cfg.pass || '') : '' } : null });
+  }
+  store.apps.push({ id: 'c_' + crypto.randomUUID(), name, url, view: d.view === 'desktop' ? 'desktop' : 'phone', pid });
+  saveNow(); push(); return 'ok';
+});
+handle('app:remove', id => { removeApp(id); saveNow(); push(); });
+function toggleBookmark(tabId) {
+  const t = tabs.get(tabId);
+  if (locked || !t || !isWeb(t.url)) return;
+  const i = store.bookmarks.findIndex(b => b.url === t.url);
+  if (i >= 0) store.bookmarks.splice(i, 1); else store.bookmarks.unshift({ title: str(t.title || t.url, 100), url: t.url });
+  if (store.bookmarks.length > 200) store.bookmarks.length = 200;
+  saveNow(); touch(t);
+}
+handle('bookmark:toggle', id => toggleBookmark(id));
+handle('bookmark:remove', url => { removeBookmark(url); saveNow(); push(); });
+handle('history:remove', (pid, url) => { removeHistory(str(pid, 60), str(url, 4000)); saveNow(); push(); });
+handle('trash:list', () => store.trash.map(t => ({ id: t.id, kind: t.kind, name: t.name, time: t.time })));
+handle('trash:restore', id => { const r = restore(id); saveNow(); push(); return r; });
+handle('trash:purge', async id => { await purge(str(id, 60)); push(); });
+handle('data:binAll', async () => {
+  for (const p of [...store.profiles]) deleteProfile(p.id);
+  for (const a of [...store.apps]) removeApp(a.id);
+  for (const b of [...store.bookmarks]) removeBookmark(b.url);
+  for (const v of [...store.vpn.servers]) await removeServer(v.id);
+  saveNow(); push();
+});
+handle('downloads:list', () => downloads.map(d => ({ id: d.id, name: d.name, state: d.state })));
+handle('downloads:show', id => { const d = downloads.find(d => d.id === id); if (d && d.path) shell.showItemInFolder(d.path); });
+
+/* ---------- VPN (proxy) servers ---------- */
+async function reconnect() {
+  await Promise.all([...configured].map(applyNetwork));
+  await setSessionProxy(session.defaultSession, activeVpn()).catch(() => {});
+  for (const t of [...tabs.values(), ...liveTiles()]) { guardWebRTC(t.view.webContents, t.profileId); t.view.webContents.reload(); }
+}
+handle('vpn:save', async d => {
+  const cfg = await readProxy(d && d.proxy);
+  if (!cfg) return 'server';
+  if (cfg.error) return cfg.error;
+  if (store.vpn.servers.length >= 100) return 'full';
+  store.vpn.servers.push({ id: crypto.randomUUID(), name: str(d.name, 24).trim() || cfg.server.replace(/^\w+:\/\//, ''), server: cfg.server, user: cfg.user, pass: cfg.user ? encPass(cfg.pass || '') : '' });
+  saveNow(); push(); return 'ok';
+});
+handle('vpn:remove', async id => { await removeServer(id); saveNow(); push(); });
+handle('vpn:connect', async id => {
+  store.vpn.active = store.vpn.servers.some(v => v.id === id) ? id : '';
+  saveNow(); await reconnect(); push();
+});
+// Which user and password a proxy challenge needs. The page asking decides which account it is.
+function proxyCreds(host, port, wc) {
+  const local = relayAuth.get(`${host}:${port}`);
+  if (local) return local;
+  const matches = x => x && x.user && x.server.toLowerCase().endsWith(`${host}:${port}`.toLowerCase());
+  const owner = wc && [...tabs.values(), ...liveTiles()].find(t => t.view.webContents === wc);
+  const found = owner ? [proxyFor(owner.profileId)].find(matches) : [...store.profiles.map(p => p.proxy), ...store.vpn.servers].find(matches);
+  return found ? { user: found.user, pass: decPass(found.pass) } : null;
+}
+// Reads IP and country from a public trace page through the given session.
+function trace(ses, creds) {
+  return new Promise(resolve => {
+    const req = net.request({ url: 'https://www.cloudflare.com/cdn-cgi/trace', session: ses, useSessionCookies: false, cache: 'no-store' });
+    const timer = setTimeout(() => { resolve(null); req.abort(); }, 12000);
+    const done = v => { clearTimeout(timer); resolve(v); };
+    let tried = false;
+    req.on('login', (info, cb) => { const c = !tried && creds(info.host, info.port); tried = true; if (c) cb(c.user, c.pass); else cb(); });
+    req.on('error', () => done(null));
+    req.on('response', res => {
+      let body = '';
+      res.on('data', c => { body += c; });
+      res.on('end', () => { const ip = /^ip=(.+)$/m.exec(body), loc = /^loc=([A-Z]{2})$/m.exec(body); done(ip ? { ip: ip[1].trim(), country: loc ? loc[1] : '' } : null); });
+    });
+    req.end();
+  });
+}
+let testNo = 0;
+async function testProxy(server, user, pass) {
+  const ses = session.fromPartition(`proxy-test-${++testNo}`); // memory only, no cookies of any account
+  const start = Date.now();
+  try {
+    const c = await usable({ server, user, pass });
+    await ses.setProxy({ proxyRules: c.server });
+    const r = await trace(ses, () => (c.user ? c : null));
+    return r ? { ...r, ms: Date.now() - start, server } : null;
+  } catch { return null; }
+}
+// input = { type: 'auto'|'http'|..., line, user, pass, id (saved account) }.
+// Returns null (no proxy), { error } or { server, user, pass, info }. pass null = keep the saved one.
+async function readProxy(input, mustTest) {
+  if (!input || !String(input.line || '').trim()) return null;
+  const p = proxy.parse(input.line);
+  if (!p) return { error: 'proxy' };
+  let user = p.user || str(input.user, 100), pass = p.user ? p.pass : str(input.pass, 200) || null;
+  const chosen = p.type || (proxy.TYPES.includes(input.type) ? input.type : '');
+  const server = type => `${type}://${p.host}:${p.port}`;
+  if (chosen && !mustTest) return { server: server(chosen), user, pass };
+  const saved = store.profiles.find(x => x.id === input.id);
+  const secret = pass !== null ? pass : saved && saved.proxy && saved.proxy.user === user ? decPass(saved.proxy.pass) : '';
+  const types = chosen ? [chosen] : ['http', 'socks5', 'socks4', 'https'];
+  try {
+    const info = await Promise.any(types.map(t => testProxy(server(t), user, secret).then(r => r || Promise.reject(new Error('no')))));
+    return { server: info.server, user, pass, info };
+  } catch { return { error: chosen ? 'dead' : 'detect' }; }
+}
+handle('proxy:test', async input => {
+  const r = await readProxy(input, true);
+  if (!r) return { error: 'proxy' };
+  return r.error ? { error: r.error } : { ...r.info, type: r.server.split(':')[0] };
+});
+handle('proxy:parse', line => { const p = proxy.parse(str(line, 500)); return p ? { type: p.type, line: `${p.host}:${p.port}`, user: p.user, pass: p.pass } : null; });
+handle('vpn:check', async () => {
+  const ses = activeProfileId ? getSession(activeProfileId) : session.defaultSession;
+  if (activeProfileId) await netReady[activeProfileId];
+  const px = activeProfileId ? proxyFor(activeProfileId) : activeVpn();
+  return trace(ses, (h, p) => relayAuth.get(`${h}:${p}`) || (px && px.user ? { user: px.user, pass: decPass(px.pass) } : null));
+});
+
+/* ---------- app lock ---------- */
+let hidden = [], wrong = 0, waitUntil = 0, lockouts = 0;
+function lockNow() {
+  if (!store.lock || locked) return;
+  locked = true; refreshViews();
+  hidden = BrowserWindow.getAllWindows().filter(w => w !== win && w.isVisible());
+  for (const w of hidden) w.hide();
+  setAuto(0);
+  for (const t of [...tabs.values(), ...liveTiles()]) { const wc = t.view.webContents; t.wasMuted = wc.isAudioMuted(); wc.setAudioMuted(true); }
+  push();
+}
+handle('lock:now', () => lockNow());
+handle('lock:unlock', pin => {
+  if (!locked) return 'ok';
+  if (Date.now() < waitUntil) return 'wait:' + Math.ceil((waitUntil - Date.now()) / 1000);
+  if (!sec.checkPin(str(pin, 32), store.lock)) { if (++wrong >= 5) { waitUntil = Date.now() + Math.min(900000, 30000 * 2 ** lockouts++); wrong = 0; return 'wait:' + Math.ceil((waitUntil - Date.now()) / 1000); } return 'wrong'; }
+  locked = false; wrong = 0; lockouts = 0;
+  for (const w of hidden) if (!w.isDestroyed()) w.showInactive();
+  hidden = [];
+  const first = activeProfileId || (store.profiles[0] && store.profiles[0].id);
+  if (first && ![...tabs.values()].some(t => t.profileId === first && !t.win && !t.embed)) selectProfile(first);
+  for (const t of tabs.values()) t.view.webContents.setAudioMuted(!!t.wasMuted);
+  for (const t of liveTiles()) t.view.webContents.setAudioMuted(t.muted);
+  refreshViews(); push(); return 'ok';
+});
+// pin '' removes the lock. The current PIN is needed to change or remove it.
+handle('lock:set', (pin, old) => {
+  if (store.lock && !sec.checkPin(str(old, 32), store.lock)) return 'wrong';
+  pin = str(pin, 32);
+  if (pin && !sec.validPin(pin)) return 'short';
+  store.lock = pin ? sec.hashPin(pin) : null;
+  saveNow(); push(); return 'ok';
+});
+
 ipcMain.handle('tw:state', e => { const t = twTab(e); return t ? twState(t) : null; });
 ipcMain.handle('tw:go', (e, input) => { const t = twTab(e), u = normalize(input); if (t && u) t.view.webContents.loadURL(u).catch(() => {}); });
+ipcMain.handle('tw:home', e => {
+  const t = twTab(e); if (!t) return;
+  t.view.webContents.loadURL(t.appHome || newtabUrl()).catch(() => {});
+});
+ipcMain.handle('tw:mute', e => { const t = twTab(e); if (!t) return; const wc = t.view.webContents; wc.setAudioMuted(!wc.isAudioMuted()); pushTW(t); });
+ipcMain.handle('tw:pin', e => { const t = twTab(e); if (!t) return; t.win.setAlwaysOnTop(!t.win.isAlwaysOnTop(), 'floating'); pushTW(t); });
+ipcMain.handle('tw:zoom', (e, dir) => {
+  const t = twTab(e); if (!t) return;
+  const wc = t.view.webContents, cur = wc.getZoomFactor();
+  const next = dir === 'in' ? cur + 0.1 : dir === 'out' ? cur - 0.1 : 1;
+  wc.setZoomFactor(Math.min(2, Math.max(0.5, Math.round(next * 10) / 10)));
+  pushTW(t);
+});
+ipcMain.handle('tw:close', e => { const t = twTab(e); if (t) closeTab(t.id); });
+// An App window can switch between the Android phone and the iPhone: window size, user agent and the page reload to match.
+ipcMain.handle('tw:device', (e, m) => {
+  const t = twTab(e);
+  if (!t || !t.app || t.wide || !['android', 'iphone'].includes(m)) return;
+  const d = DEVICES[m], wa = screen.getDisplayMatching(t.win.getBounds()).workArea;
+  setDevice(t, m, false);
+  t.win.setContentSize(Math.min(d.w, wa.width - 40), Math.min(d.h, wa.height - 40 - TAB_BAR) + TAB_BAR);
+  t.emuW = 0; t.fit();
+  t.view.webContents.reload();
+  pushTW(t);
+});
 ipcMain.handle('tw:nav', (e, action) => {
   const t = twTab(e); if (!t) return;
   const wc = t.view.webContents;
@@ -640,11 +1406,15 @@ ipcMain.handle('tw:nav', (e, action) => {
 });
 
 /* ---------- window / lifecycle ---------- */
+// Encrypted DNS: the network provider cannot read which site names are looked up.
+function applyDns() {
+  try { app.configureHostResolver(store.settings.secureDns ? { secureDnsMode: 'automatic', secureDnsServers: ['https://cloudflare-dns.com/dns-query', 'https://dns.google/dns-query'] } : { secureDnsMode: 'off' }); } catch (e) { logCrash('dns: ' + e); }
+}
 let loadTries = 0;
 const listDir = d => { try { return fs.readdirSync(d).join(', '); } catch (e) { return `(cannot read: ${e.code})`; } };
 // Shows a readable message instead of a blank window, and records what is inside the install folder.
 function showProblem(msg) {
-  const info = `${msg}\n\nApp folder: ${__dirname}\nFiles: ${listDir(__dirname)}\nVersion: ${app.getVersion()}`;
+  const info = `${msg}\n\nApp folder: ${__dirname}\nFiles: ${listDir(__dirname)}\nVersion: ${VERSION}`;
   logCrash(info); clearTimeout(uiReadyTimer);
   if (!win || win.isDestroyed()) return;
   const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
@@ -658,7 +1428,7 @@ function loadUI() {
 function createWindow() {
   win = new BrowserWindow({
     width: 1360, height: 860, minWidth: 720, minHeight: 560, backgroundColor: '#0b0f17', title: 'Tabnest', icon: path.join(__dirname, 'icon.png'),
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true }
+    webPreferences: { ...SAFE, preload: path.join(__dirname, 'preload.js') }
   });
   win.on('resize', () => { layout(); });
   win.on('closed', () => { win = null; app.quit(); });
@@ -667,7 +1437,7 @@ function createWindow() {
   win.webContents.on('render-process-gone', (_e, d) => { logCrash('window render-process-gone: ' + d.reason); if (win && !win.isDestroyed()) win.reload(); });
   win.webContents.on('did-finish-load', () => { uiLoaded = true; logCrash('window loaded'); });
   win.webContents.on('preload-error', (_e, p, err) => logCrash('preload-error: ' + (err && err.stack || err)));
-  win.webContents.on('console-message', (_e, level, msg, line, src) => { if (level >= 2) logCrash(`renderer error: ${msg} (${src}:${line})`); });
+  win.webContents.on('console-message', ({ level, message: msg, lineNumber: line, sourceId: src }) => { if (level === 'error') logCrash(`renderer error: ${msg} (${src}:${line})`); });
   let hangTimer = null;
   win.on('unresponsive', () => { hangTimer = setTimeout(() => { if (win && !win.isDestroyed()) win.webContents.reload(); }, 8000); });
   win.on('responsive', () => clearTimeout(hangTimer));
@@ -686,18 +1456,37 @@ function createWindow() {
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
-  app.on('web-contents-created', (_e, c) => c.on('will-attach-webview', e => e.preventDefault()));
+  app.on('web-contents-created', (_e, c) => {
+    c.on('will-attach-webview', e => e.preventDefault());
+    // No page can send itself to a local file, a script address or a data page (only the app's own files are allowed).
+    const guard = (e, u) => {
+      if (/^(javascript|vbscript|blob|filesystem):/i.test(u)) return e.preventDefault();
+      if (/^file:/i.test(u)) { try { const f = path.resolve(fileURLToPath(u)); if (!(f === __dirname || f.startsWith(__dirname + path.sep) || f === UI_DIR || f.startsWith(UI_DIR + path.sep))) e.preventDefault(); } catch { e.preventDefault(); } }
+    };
+    c.on('will-navigate', guard); c.on('will-redirect', guard);
+  });
+  app.on('certificate-error', (e, _wc, _url, _err, _cert, cb) => { e.preventDefault(); cb(false); }); // a site with a bad certificate is never opened
   // Proxy sign-in: answered from the account's own (encrypted) proxy credentials.
-  app.on('login', (e, _wc, _req, info, cb) => {
+  app.on('login', (e, wc, _req, info, cb) => {
     if (!info.isProxy) return;
-    const p = store.profiles.find(p => p.proxy && p.proxy.user && p.proxy.server.includes(info.host));
-    if (p) { e.preventDefault(); cb(p.proxy.user, decPass(p.proxy.pass)); }
+    const c = proxyCreds(info.host, info.port, wc);
+    if (c) { e.preventDefault(); cb(c.user, c.pass); }
   });
   app.on('window-all-closed', () => app.quit());
   app.on('before-quit', async e => {
-    if (quitting || !store.settings.clearOnExit) { saveNow(); return; }
+    const wipe = store.profiles.filter(p => p.wipeOnExit).map(p => p.id);
+    if (quitting || (!store.settings.clearOnExit && !wipe.length)) { saveNow(); return; }
     e.preventDefault(); quitting = true;
-    await clearTarget('all', 'everything', false); saveNow(); app.quit();
+    if (store.settings.clearOnExit) await clearTarget('all', 'everything', false);
+    else for (const id of wipe) await clearProfile(id, 'everything', false); store.trash = store.trash.filter(t => t.kind !== 'history'); saveNow(); app.quit();
   });
-  app.whenReady().then(() => { loadStore(); Menu.setApplicationMenu(null); createWindow(); setupUpdater(); });
+  app.whenReady().then(() => {
+    loadStore(); Menu.setApplicationMenu(null);
+    session.defaultSession.setPermissionRequestHandler((_wc, _p, cb) => cb(false)); session.defaultSession.setPermissionCheckHandler(() => false);
+    applyDns();
+    if (activeVpn()) setSessionProxy(session.defaultSession, activeVpn()).catch(() => {});
+    createWindow(); setupUpdater();
+    refreshLatest().catch(() => {});
+    setInterval(() => { const m = store.settings.autoLock; if (m && powerMonitor.getSystemIdleTime() >= m * 60) lockNow(); }, 15000);
+  });
 }

@@ -4,7 +4,7 @@
   if (!tw) return;
   const $ = s => document.querySelector(s);
   const NS = 'http://www.w3.org/2000/svg';
-  const ICONS = { back: 'M19 12H5|M12 19l-7-7 7-7', forward: 'M5 12h14|M12 5l7 7-7 7', reload: 'M23 4v6h-6|M1 20v-6h6|M3.5 9a9 9 0 0114.85-3.36L23 10|M1 14l4.64 4.36A9 9 0 0020.5 15', stop: 'M18 6L6 18|M6 6l12 12', lock: 'M5 11h14v10H5z|M8 11V7a4 4 0 018 0v4' };
+  const ICONS = { back: 'M19 12H5|M12 19l-7-7 7-7', forward: 'M5 12h14|M12 5l7 7-7 7', reload: 'M23 4v6h-6|M1 20v-6h6|M3.5 9a9 9 0 0114.85-3.36L23 10|M1 14l4.64 4.36A9 9 0 0020.5 15', stop: 'M18 6L6 18|M6 6l12 12', lock: 'M5 11h14v10H5z|M8 11V7a4 4 0 018 0v4', home: 'M3 11l9-8 9 8|M5 10v10h14V10|M10 20v-6h4v6', plus: 'M12 5v14|M5 12h14', minus: 'M5 12h14', volume: 'M11 5L6 9H2v6h4l5 4V5z|M19 5a10 10 0 010 14|M15.5 8.5a5 5 0 010 7', mute: 'M11 5L6 9H2v6h4l5 4V5z|M23 9l-6 6|M17 9l6 6', pin: 'M12 17v5|M8 3h8l-1 7 3 3v2H6v-2l3-3z' };
   const ic = n => { const s = document.createElementNS(NS, 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('width', '16'); s.setAttribute('height', '16'); s.setAttribute('class', 'ic'); for (const d of ICONS[n].split('|')) { const p = document.createElementNS(NS, 'path'); p.setAttribute('d', d); s.append(p); } return s; };
   let st = { loading: false };
   const draw = s => {
@@ -13,7 +13,16 @@
     $('#reload').replaceChildren(ic(st.loading ? 'stop' : 'reload'));
     $('#reload').title = st.loading ? 'Stop' : 'Reload';
     $('#lock').replaceChildren(/^https:/.test(st.url || '') ? ic('lock') : '');
+    $('#urlwrap').classList.toggle('hidden', !!st.app);
+    $('#appname').classList.toggle('hidden', !st.app);
+    $('#appname').textContent = st.app || '';
     if (document.activeElement !== $('#url')) $('#url').value = st.url || '';
+    $('#home').classList.toggle('hidden', !st.app);
+    $('#dev').classList.toggle('hidden', !st.app);
+    $('#dev').textContent = st.device === 'iphone' ? 'iPhone' : 'Android';
+    $('#zin').title = `Zoom in (${st.zoom || 100}%)`; $('#zout').title = `Zoom out (${st.zoom || 100}%)`;
+    $('#mute').replaceChildren(ic(st.muted ? 'mute' : 'volume')); $('#mute').title = st.muted ? 'Unmute' : 'Mute';
+    $('#pin').classList.toggle('on', !!st.pinned); $('#pin').title = st.pinned ? 'Stop keeping on top' : 'Keep on top';
   };
   $('#back').replaceChildren(ic('back')); $('#forward').replaceChildren(ic('forward')); $('#reload').replaceChildren(ic('reload'));
   $('#back').onclick = () => tw.invoke('tw:nav', 'back');
@@ -21,6 +30,16 @@
   $('#reload').onclick = () => tw.invoke('tw:nav', st.loading ? 'stop' : 'reload');
   $('#url').addEventListener('keydown', e => { if (e.key === 'Enter') { tw.invoke('tw:go', e.target.value); e.target.blur(); } });
   $('#url').addEventListener('focus', e => e.target.select());
+  $('#home').replaceChildren(ic('home')); $('#zin').replaceChildren(ic('plus')); $('#zout').replaceChildren(ic('minus'));
+  $('#mute').replaceChildren(ic('volume')); $('#pin').replaceChildren(ic('pin')); $('#tclose').replaceChildren(ic('stop'));
+  $('#home').onclick = () => tw.invoke('tw:home');
+  $('#zin').onclick = () => tw.invoke('tw:zoom', 'in');
+  $('#zout').onclick = () => tw.invoke('tw:zoom', 'out');
+  $('#zin').ondblclick = () => tw.invoke('tw:zoom', 'reset');
+  $('#mute').onclick = () => tw.invoke('tw:mute');
+  $('#pin').onclick = () => tw.invoke('tw:pin');
+  $('#tclose').onclick = () => tw.invoke('tw:close');
+  $('#dev').onclick = () => tw.invoke('tw:device', st.device === 'iphone' ? 'android' : 'iphone');
   tw.on('tw:state', draw);
   tw.on('tw:focus-url', () => $('#url').focus());
   tw.invoke('tw:state').then(draw).catch(() => {});

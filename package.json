@@ -1,7 +1,7 @@
 {
   "name": "tabnest",
   "productName": "Tabnest",
-  "version": "1.1.4",
+  "version": "1.5.0",
   "description": "Multi-account desktop browser with isolated logins, per-account user agent and proxy, one-click clearing and a multi-video Play grid",
   "main": "main.js",
   "author": "tanim508",
@@ -15,8 +15,8 @@
     "electron-updater": "^6.3.9"
   },
   "devDependencies": {
-    "electron": "^33.2.0",
-    "electron-builder": "^25.1.8"
+    "electron": "^45.7.0",
+    "electron-builder": "^26.0.0"
   },
   "build": {
     "appId": "com.tanim508.tabnest",
