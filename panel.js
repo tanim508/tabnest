@@ -37,14 +37,14 @@
   async function act(a, label) {
     const ids = targets();
     if (!ids.length) return say(target === 'sel' ? 'Select videos first.' : 'No loaded video. Open Play Video in the main window first.');
-    if (ASK[a] && ids.length > 1 && !confirm(`${ASK[a]} ${ids.length} videos with the account "${st.account}"?`)) return;
     say('Working...');
     const r = await cp.invoke('cp:ctl', a, ids);
-    if (!r) return say('Not available');
+    if (!r) return say('The main window did not answer. Close this panel and open it again from Play Video.');
+    if (r.error) return say('Error: ' + r.error);
     say(r.busy ? 'Still working on the last command.' : `${label || a}: done on ${r.done} of ${r.total}${r.skipped ? `, ${r.skipped} already followed before` : ''}${r.done + (r.skipped || 0) < r.total ? ' (button not found or already set on the rest)' : ''}`);
   }
   const cbtn = (ic, label, a, cls = '') => { const b = el('button', 'cbtn ' + cls, icon(ic), el('span', '', txt(label))); b.dataset.need = '1'; b.onclick = () => act(a, label); return b; };
-  const card = (ic, title, ...kids) => el('section', 'card2', el('h3', '', icon(ic), txt(title)), ...kids);
+  const card = (ic, title, ...kids) => { const h3 = el('h3', '', icon(ic), txt(title), el('span', 'chev', icon('down'))); const body = el('div', 'cbody', ...kids); const s = el('section', 'card2', h3, body); h3.onclick = () => s.classList.toggle('shut'); return s; };
   const tgl = (ic, title, sub, key) => { const i = el('input'); i.type = 'checkbox'; i.dataset.key = key; const l = el('label', 'tgl', i, icon(ic), el('span', 'tx', el('b', '', txt(title)), el('small', '', txt(sub))), el('span', 'sw')); return { node: l, input: i }; };
 
   /* ---------- build once ---------- */
@@ -57,8 +57,10 @@
   segAll.onclick = () => { target = 'all'; draw(); }; segSel.onclick = () => { target = 'sel'; draw(); };
   const selAll = el('button', 'mini2', icon('check'), txt('Select all')), selNone = el('button', 'mini2', txt('None'));
   selAll.onclick = () => { st.tiles.forEach(t => picked.add(t.id)); target = 'sel'; draw(); };
-  selNone.onclick = () => { picked.clear(); draw(); };
+  selNone.onclick = () => { picked.clear(); target = 'all'; draw(); };
   const list = el('div', 'vlist');
+  const secHead = t => el('div', 'sec2', el('span', '', txt(t)));
+  root.append(secHead('Manual'));
   root.append(card('list', 'Videos', el('div', 'row2', el('div', 'seg2', segAll, segSel), selAll, selNone), list));
 
   // 2. playback
@@ -85,23 +87,23 @@
     el('p', 'hint2', txt('Yellow = the site\u2019s own Copy link button (TikTok\u2019s yellow one). Plain Copy link copies the video address. Follow skips an account that was followed before.'))));
 
   // 5. automation
-  const sec = el('input'); sec.type = 'number'; sec.min = 10; sec.max = 3600; sec.step = 1; sec.value = 10;
+  const sec = el('input'); sec.type = 'number'; sec.min = 5; sec.max = 3600; sec.step = 1; sec.value = 5;
   const chips = el('div', 'chips2');
-  for (const v of [10, 15, 20, 30, 45, 60]) { const c = el('button', 'chip2', txt(v + ' s')); c.onclick = () => { sec.value = v; apply(); syncChips(); }; c.dataset.v = v; chips.append(c); }
+  for (const v of [5, 8, 10, 15, 20, 30, 60]) { const c = el('button', 'chip2', txt(v + ' s')); c.onclick = () => { sec.value = v; apply(); syncChips(); }; c.dataset.v = v; chips.append(c); }
   const syncChips = () => { for (const c of chips.children) c.classList.toggle('on', c.dataset.v === String(sec.value)); };
   sec.oninput = syncChips;
   const T = { scroll: tgl('down', 'Auto scroll', 'Next video every round', 'scroll'), like: tgl('heart', 'Auto like', 'Like the video on screen', 'like'), follow: tgl('uplus', 'Auto follow (once)', 'An account is never followed twice', 'follow'),
     share: tgl('copy', 'Auto share + copy link', 'Presses Share, then the yellow Copy link', 'share'), link: tgl('link', 'Auto copy link', 'Plain address of the video', 'link') };
-  const jitter = tgl('dice', 'Random timing', 'A little different each round (never under 10 s)', 'jitter');
+  const jitter = tgl('dice', 'Random timing', 'A little different each round (never under 5 s)', 'jitter');
   const stopAfter = el('input'); stopAfter.type = 'number'; stopAfter.min = 0; stopAfter.max = 100000; stopAfter.value = 0;
   const chance = el('select'); for (const v of [100, 75, 50, 25]) chance.append(Object.assign(el('option'), { value: v, textContent: v === 100 ? 'Every round' : `${v}% of rounds` }));
   const num = (min, max, v = 0) => { const i = el('input'); i.type = 'number'; i.min = min; i.max = max; i.value = v; return i; };
-  const stopMin = num(0, 1440), capLike = num(0, 100000), capFollow = num(0, 100000), capShare = num(0, 100000);
+  const downN = num(1, 50), upN = num(0, 50), reloadEvery = num(0, 10000), startDelay = num(0, 600), stopMin = num(0, 1440), capLike = num(0, 100000), capFollow = num(0, 100000), capShare = num(0, 100000);
   const revive = tgl('wrench', 'Keep videos playing', 'Starts a video again if it stopped by itself', 'revive'); revive.input.checked = true;
   const limits = el('div', 'grid2',
     el('div', 'field2', el('span', 'lbl', txt('Like / follow / share how often')), chance), el('div', 'field2', el('span', 'lbl', txt('Stop after minutes (0 = never)')), stopMin),
     el('div', 'field2', el('span', 'lbl', txt('Max likes (0 = no limit)')), capLike), el('div', 'field2', el('span', 'lbl', txt('Max follows (0 = no limit)')), capFollow),
-    el('div', 'field2', el('span', 'lbl', txt('Max shares (0 = no limit)')), capShare));
+    el('div', 'field2', el('span', 'lbl', txt('Max shares (0 = no limit)')), capShare), el('div', 'field2', el('span', 'lbl', txt('Start after (seconds)')), startDelay), el('div', 'field2', el('span', 'lbl', txt('Reload videos every N rounds (0 = never)')), reloadEvery), el('div', 'field2', el('span', 'lbl', txt('Scroll down N videos, then back up M (M = 0: never up)')), el('div', 'row2', downN, upN)));
   // saved setups: remembered on this computer
   const KEY = 'tn-auto-presets';
   const store = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
@@ -116,10 +118,10 @@
   const forget = el('button', 'mini2 danger', icon('trash'), txt('Forget followed accounts'));
   forget.onclick = () => { if (confirm('Forget which accounts were followed? Auto follow may follow them again.')) cp.invoke('cp:forget').then(() => say('Followed list cleared.')); };
   const readCfg = () => {
-    let s = Math.round(Number(sec.value) || 10);
-    if (s < 10) { s = 10; sec.value = 10; say('The shortest time is 10 seconds.'); }
+    let s = Math.round(Number(sec.value) || 5);
+    if (s < 5) { s = 5; sec.value = 5; say('The shortest time is 5 seconds.'); }
     const acts = {}; for (const k of Object.keys(T)) acts[k] = T[k].input.checked;
-    return { sec: s, acts, jitter: jitter.input.checked, stopAfter: Number(stopAfter.value) || 0, chance: Number(chance.value), stopMin: Number(stopMin.value) || 0,
+    return { sec: s, delay: Number(startDelay.value) || 0, reloadEvery: Number(reloadEvery.value) || 0, down: Number(downN.value) || 1, up: Number(upN.value) || 0, acts, jitter: jitter.input.checked, stopAfter: Number(stopAfter.value) || 0, chance: Number(chance.value), stopMin: Number(stopMin.value) || 0,
       capLike: Number(capLike.value) || 0, capFollow: Number(capFollow.value) || 0, capShare: Number(capShare.value) || 0, revive: revive.input.checked, ids: target === 'sel' && picked.size ? [...picked] : null };
   };
   const apply = () => { if (st.auto && st.auto.running) cp.invoke('cp:auto', readCfg()); };
@@ -127,14 +129,14 @@
     if (st.auto && st.auto.running) return cp.invoke('cp:auto', { sec: 0 });
     const c = readCfg();
     if (!Object.values(c.acts).some(Boolean)) return say('Switch on at least one automation first.');
-    if ((c.acts.like || c.acts.follow || c.acts.share) && !confirm(`Run automatic like / follow / share with the account "${st.account}" every ${c.sec} seconds?`)) return;
     await cp.invoke('cp:auto', c);
   };
   for (const k of Object.keys(T)) T[k].input.onchange = apply;
-  for (const i of [chance, stopMin, capLike, capFollow, capShare]) i.onchange = apply;
+  downN.value = 1; upN.value = 0;
+  for (const i of [chance, stopMin, capLike, capFollow, capShare, startDelay, reloadEvery, downN, upN]) i.onchange = apply;
   revive.input.onchange = apply;
   const setCfg = c => {
-    sec.value = c.sec || 10; for (const k of Object.keys(T)) T[k].input.checked = !!(c.acts || {})[k];
+    sec.value = c.sec || 5; for (const k of Object.keys(T)) T[k].input.checked = !!(c.acts || {})[k];
     jitter.input.checked = !!c.jitter; stopAfter.value = c.stopAfter || 0; chance.value = String(c.chance || 100); stopMin.value = c.stopMin || 0;
     capLike.value = c.capLike || 0; capFollow.value = c.capFollow || 0; capShare.value = c.capShare || 0; revive.input.checked = c.revive !== false; syncChips(); apply();
   };
@@ -145,9 +147,45 @@
   fillPresets();
   const presetsRow = el('div', 'grid2', el('div', 'field2', el('span', 'lbl', txt('Saved setups')), presetSel), el('div', 'field2', el('span', 'lbl', txt('Name')), presetName), saveP, delP);
   jitter.input.onchange = apply; sec.onchange = () => { readCfg(); syncChips(); apply(); }; stopAfter.onchange = apply;
+  root.append(secHead('Automation'));
   root.append(card('bolt', 'Automation',
-    el('div', 'row2', el('div', 'field2', el('span', 'lbl', txt('Every (seconds, 10 or more)')), sec), el('div', 'field2', el('span', 'lbl', txt('Stop after (rounds, 0 = never)')), stopAfter)),
+    el('div', 'row2', el('div', 'field2', el('span', 'lbl', txt('Every (seconds, 5 or more)')), sec), el('div', 'field2', el('span', 'lbl', txt('Stop after (rounds, 0 = never)')), stopAfter)),
     chips, T.scroll.node, T.like.node, T.follow.node, T.share.node, T.link.node, jitter.node, revive.node, limits, presetsRow, startB, bar, left, stats, el('div', 'row2', forget)));
+
+  // 5b. up and down: the short video goes up once and down once, every chosen time
+  const swVal = num(1, 100000, 5), swUnit = el('select');
+  for (const [v, l] of [['s', 'seconds'], ['m', 'minutes'], ['h', 'hours']]) swUnit.append(Object.assign(el('option'), { value: v, textContent: l })); swUnit.value = 'm';
+  const swOrder = el('select');
+  for (const [v, l] of [['down-up', 'Down once, then up once'], ['up-down', 'Up once, then down once']]) swOrder.append(Object.assign(el('option'), { value: v, textContent: l }));
+  const swGap = num(1, 600, 3), swStop = num(0, 100000, 0);
+  const swChips = el('div', 'chips2');
+  for (const [v, u, l] of [[30, 's', '30 s'], [1, 'm', '1 min'], [5, 'm', '5 min'], [10, 'm', '10 min'], [30, 'm', '30 min'], [1, 'h', '1 hour'], [3, 'h', '3 hours']]) {
+    const c = el('button', 'chip2', txt(l)); c.dataset.v = v + u; c.onclick = () => { swVal.value = v; swUnit.value = u; syncSw(); swApply(); }; swChips.append(c);
+  }
+  const syncSw = () => { for (const c of swChips.children) c.classList.toggle('on', c.dataset.v === swVal.value + swUnit.value); };
+  const swNow = tgl('bolt', 'Do it once right away', 'Also move when you press Start, not only after the time', 'swnow'); swNow.input.checked = false;
+  const swStart = el('button', 'startbtn', icon('bolt'), el('span', '', txt('Start up / down')));
+  const swBar = el('div', 'bar2', el('i')), swLeft = el('span', 'lbl', txt('Not running.'));
+  const swCfg = () => ({ value: Number(swVal.value) || 0, unit: swUnit.value, order: swOrder.value, gap: Number(swGap.value) || 3, stopAfter: Number(swStop.value) || 0, now: swNow.input.checked, ids: target === 'sel' && picked.size ? [...picked] : null });
+  const swApply = () => { if (st.swing && st.swing.running) cp.invoke('cp:swing', swCfg()); };
+  swStart.onclick = async () => {
+    if (st.swing && st.swing.running) return cp.invoke('cp:swing', { value: 0 });
+    if (!st.tiles.some(t => t.live)) return say('No loaded video. Open Play Video in the main window first.');
+    const c = swCfg();
+    const ms = c.value * ({ s: 1000, m: 60000, h: 3600000 }[c.unit]);
+    if (!(c.value > 0) || ms < 10000 || ms > 48 * 3600000) return say('Choose a time from 10 seconds up to 48 hours.');
+    await cp.invoke('cp:swing', c);
+    say('Up / down is running. It works while this app stays open.');
+  };
+  for (const i of [swVal, swUnit, swOrder, swGap, swStop]) i.onchange = () => { syncSw(); swApply(); };
+  swVal.oninput = syncSw; swNow.input.onchange = swApply;
+  root.append(card('loop', 'Up and down (short videos)',
+    el('div', 'row2', el('div', 'field2', el('span', 'lbl', txt('Every')), swVal), el('div', 'field2', el('span', 'lbl', txt('Unit')), swUnit)),
+    swChips,
+    el('div', 'field2', el('span', 'lbl', txt('Order')), swOrder),
+    el('div', 'grid2', el('div', 'field2', el('span', 'lbl', txt('Wait between the two moves (seconds)')), swGap), el('div', 'field2', el('span', 'lbl', txt('Stop after (rounds, 0 = never)')), swStop)),
+    swNow.node, swStart, swBar, swLeft,
+    el('p', 'hint2', txt('One round = the video goes up once and down once. Set any time from 10 seconds to 48 hours. Works on short videos in Play Video: all of them, or only the ticked ones. It runs by itself, next to the Automation above.'))));
 
   // 6. loading and system
   const load = el('select'); for (const v of [10, 20, 30, 50, 100, 200, 300, 500]) load.append(Object.assign(el('option'), { value: v, textContent: v + ' videos together' }));
@@ -157,6 +195,26 @@
   phone.input.onchange = () => cp.invoke('cp:mobile', phone.input.checked);
   const awake = tgl('moon', 'Keep screen awake', 'The computer does not sleep while this runs', 'awake');
   awake.input.onchange = () => cp.invoke('cp:awake', awake.input.checked);
+  root.append(secHead('Command'));
+  const cmdBox = el('textarea', 'lnk'); cmdBox.rows = 6; cmdBox.value = 'up\nwait 5\ndown\nwait 5';
+  cmdBox.placeholder = 'One command per line, for example:\nup\nwait 5\ndown';
+  const cmdOn = el('input'); cmdOn.type = 'checkbox'; try { cmdOn.checked = localStorage.getItem('cp-cmd-on') === '1'; } catch {}
+  const cmdOnRow = el('label', 'bluetick', cmdOn, el('span', 'box'), el('span', 'tx', el('b', '', txt('Turn commands on')), el('small', '', txt('Commands run only while this blue tick is on'))));
+  cmdOn.onchange = async () => { try { localStorage.setItem('cp-cmd-on', cmdOn.checked ? '1' : '0'); } catch {} if (!cmdOn.checked && st.cmd && st.cmd.running) { await cp.invoke('cp:script', null); say('Commands are off. The running command was stopped.'); } else say(cmdOn.checked ? 'Commands are on.' : 'Commands are off.'); draw(); };
+  const cmdLoops = el('input'); cmdLoops.type = 'number'; cmdLoops.min = 0; cmdLoops.max = 100000; cmdLoops.step = 1; cmdLoops.value = 1;
+  const cmdBtn = el('button', 'startbtn', icon('play'), txt('Run command'));
+  cmdBtn.onclick = async () => {
+    if (st.cmd && st.cmd.running) { await cp.invoke('cp:script', null); return say('Command stopped.'); }
+    if (!cmdOn.checked) return say('Tick the blue box to turn commands on first.');
+    if (!st.tiles.some(t => t.live)) return say('No loaded video. Open Play Video in the main window first.');
+    const r = await cp.invoke('cp:script', cmdBox.value, Number(cmdLoops.value) || 0, target === 'sel' && picked.size ? [...picked] : null, true);
+    if (!r) return say('The main window did not answer. Close this panel and open it again.');
+    say(r.error ? r.error : 'Command is running.');
+  };
+  root.append(card('wrench', 'Command',
+    cmdOnRow, cmdBox, el('div', 'field2', el('span', 'lbl', txt('Run how many times (0 = until stopped)')), cmdLoops), cmdBtn,
+    el('p', 'hint2', txt('Words: up, down, play, pause, mute, unmute, restart, rewind, forward, back, reload. "wait 5" waits 5 seconds. More commands will come later.'))));
+  root.append(secHead('Tools'));
   root.append(card('grid', 'Videos and computer',
     el('div', 'field2', el('span', 'lbl', txt('Loaded at the same time (500 is the highest)')), load), loadInfo, phone.node, awake.node));
 
@@ -164,12 +222,17 @@
   const linkCount = el('b', '', txt('0 links'));
   const lc = el('button', 'mini2', icon('copy'), txt('Copy all')), ls = el('button', 'mini2', icon('save'), txt('Save .txt')), lx = el('button', 'mini2 danger', icon('trash'), txt('Clear'));
   lc.onclick = () => cp.invoke('cp:links', 'copy').then(() => say('All copied links are on the clipboard.')); ls.onclick = () => cp.invoke('cp:links', 'save'); lx.onclick = () => cp.invoke('cp:links', 'clear');
-  root.append(card('link', 'Copied links', el('div', 'row2', linkCount, el('span', 'grow'), lc, ls, lx),
-    el('p', 'hint2', txt('Every link that Copy link or Share + copy link collects is kept here, without repeats.'))));
+  const linkBox = el('div', 'vlist hidden');
+  const linkTog = el('button', 'mini2', txt('View links'));
+  linkTog.onclick = () => { const h = linkBox.classList.toggle('hidden'); linkTog.textContent = h ? 'View links' : 'Hide links'; };
+  root.append(card('link', 'Copied links', el('div', 'row2', linkCount, el('span', 'grow'), linkTog),
+    el('div', 'row2', lc, ls, lx),
+    linkBox, el('p', 'hint2', txt('Every link that Copy link or Share + copy link collects is kept here, without repeats, even after you close the app. Press View links to see them, the bin to delete one, or Clear to empty the list.'))));
 
   // 8. log
   const log = el('div', 'log');
   root.append(card('list', 'Activity', log));
+
 
   const all = () => [...document.querySelectorAll('[data-need]')];
   function draw(s) {
@@ -180,11 +243,14 @@
     const a = s.auto || {};
     $('#pill').textContent = a.running ? `Auto every ${a.sec} s` : 'Idle'; $('#pill').classList.toggle('run', !!a.running);
     $('#pin').classList.toggle('on', !!s.pinned);
+    { const run = !!(s.cmd && s.cmd.running); cmdBtn.replaceChildren(icon(run ? 'stop' : 'play'), txt(run ? 'Stop command' : 'Run command')); cmdBtn.classList.toggle('stop', run); cmdBtn.disabled = !run && !cmdOn.checked; cmdBox.disabled = !cmdOn.checked && !run; }
     segAll.classList.toggle('on', target === 'all'); segSel.classList.toggle('on', target === 'sel'); segSel.textContent = `Selected ${picked.size}`;
     const none = !s.tiles.some(t => t.live);
     for (const b of all()) b.disabled = none;
     // controls the person is not typing in follow the real state
     if (document.activeElement !== sec && a.sec) { sec.value = a.sec; syncChips(); }
+    if (a.running && document.activeElement !== startDelay) startDelay.value = a.delay || 0;
+    if (a.running && document.activeElement !== reloadEvery) reloadEvery.value = a.reloadEvery || 0;
     if (a.acts) for (const k of Object.keys(T)) if (document.activeElement !== T[k].input) T[k].input.checked = !!a.acts[k];
     if (document.activeElement !== jitter.input) jitter.input.checked = !!a.jitter;
     if (a.running) {
@@ -204,17 +270,34 @@
     if (![...load.options].some(o => o.value === String(s.load))) load.append(Object.assign(el('option'), { value: s.load, textContent: s.load + ' videos together' })), load.value = String(s.load);
     loadInfo.textContent = `${s.loaded} of ${s.total} videos loaded now. A big number needs a strong computer: 50 is a good start.`;
     phone.input.checked = !!s.mobile; awake.input.checked = !!s.awake;
+    { const base = Math.max(0, s.links - (s.linkList || []).length); linkBox.replaceChildren(...((s.linkList || []).length ? s.linkList.map((u, i) => { const b = el('button', 'mini2 danger', icon('trash')); b.title = 'Delete this link'; b.onclick = () => cp.invoke('cp:links', 'del', base + i); return el('div', 'vrow', el('span', '', txt(u)), (() => { const c = el('button', 'mini2', icon('copy')); c.title = 'Copy this link'; c.onclick = () => navigator.clipboard && navigator.clipboard.writeText(u).then(() => say('Link copied.')); return c; })(), b); }) : [el('p', 'hint2', txt('No copied link yet.'))])); }
     linkCount.textContent = `${s.links} link${s.links === 1 ? '' : 's'}`; lc.disabled = ls.disabled = lx.disabled = !s.links;
+    { const w = s.swing || {};
+      swStart.classList.toggle('stop', !!w.running);
+      swStart.replaceChildren(icon(w.running ? 'stop' : 'bolt'), el('span', '', txt(w.running ? 'Stop up / down' : 'Start up / down')));
+      if (w.running) {
+        if (document.activeElement !== swVal) swVal.value = w.value; swUnit.value = w.unit; swOrder.value = w.order; if (document.activeElement !== swGap) swGap.value = w.gap; if (document.activeElement !== swStop) swStop.value = w.stopAfter || 0;
+        syncSw();
+      }
+      $('#pill').textContent = a.running || w.running ? (a.running ? `Auto every ${a.sec} s` : 'Up/down on') : 'Idle'; $('#pill').classList.toggle('run', !!(a.running || w.running)); }
     log.textContent = (s.log && s.log.length ? s.log.join('\n') : 'Nothing yet.'); log.scrollTop = log.scrollHeight;
     list.replaceChildren(...(s.tiles.length ? s.tiles.map(t => {
       const row = el('label', 'vrow' + (t.live ? '' : ' off')), box = el('input');
       box.type = 'checkbox'; box.checked = picked.has(t.id);
-      box.onchange = () => { if (box.checked) picked.add(t.id); else picked.delete(t.id); if (picked.size) target = 'sel'; draw(); };
+      box.onchange = () => { if (box.checked) picked.add(t.id); else picked.delete(t.id); target = picked.size ? 'sel' : 'all'; draw(); };
       row.append(box, el('span', '', txt(`${t.n}. ${t.title}`)), el('em', '', txt(t.muted ? 'muted' : t.live ? t.host : 'waiting')));
       return row;
     }) : [el('p', 'hint2', txt('No videos yet. Add videos in Play Video.'))]));
   }
   // countdown to the next round
+  setInterval(() => {
+    const w = st.swing || {};
+    if (w.running && w.next) {
+      const rem = Math.max(0, w.next - Date.now()), tot = w.ms || 1, t = Math.ceil(rem / 1000);
+      swBar.firstChild.style.width = Math.min(100, (1 - rem / tot) * 100) + '%';
+      swLeft.textContent = `Next up / down in ${t >= 3600 ? Math.floor(t / 3600) + ' h ' + Math.floor(t % 3600 / 60) + ' min' : t >= 60 ? Math.floor(t / 60) + ' min ' + (t % 60) + ' s' : t + ' s'} | rounds done: ${w.cycles}`;
+    } else { swBar.firstChild.style.width = '0%'; swLeft.textContent = w.running ? 'Moving now...' : 'Not running.'; }
+  }, 250);
   setInterval(() => {
     const a = st.auto || {};
     if (a.running && a.next) {

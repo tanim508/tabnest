@@ -17,7 +17,7 @@
     $('#appname').classList.toggle('hidden', !st.app);
     $('#appname').textContent = st.app || '';
     if (document.activeElement !== $('#url')) $('#url').value = st.url || '';
-    $('#home').classList.toggle('hidden', !st.app);
+    $('#home').classList.toggle('hidden', !st.app && !st.cloud);
     $('#dev').classList.toggle('hidden', !st.app);
     $('#dev').textContent = st.device === 'iphone' ? 'iPhone' : 'Android';
     $('#zin').title = `Zoom in (${st.zoom || 100}%)`; $('#zout').title = `Zoom out (${st.zoom || 100}%)`;

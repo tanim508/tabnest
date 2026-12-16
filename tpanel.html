@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Tab control panel</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="panel.css">
+</head>
+<body class="cp2">
+<header class="cp-head">
+  <div class="cp-title"><span class="cp-logo" id="logo"></span><div><b>Tab control panel</b><small id="who">No account</small></div></div>
+  <span class="cp-pill" id="pill">Idle</span>
+  <button class="cp-iconbtn" id="pin" title="Keep this window on top"></button>
+</header>
+<p class="cp-msg" id="msg">Tick tabs to control only those. With no tick, all tabs of this account are controlled.</p>
+<main class="cp-body" id="root"></main>
+<script src="tpanel.js"></script>
+</body>
+</html>

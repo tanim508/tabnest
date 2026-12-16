@@ -24,7 +24,7 @@ const BROWSERS = Object.keys(SUPPORT);
 const SYSTEMS = ['windows', 'mac', 'linux', 'chromeos', 'android', 'iphone', 'ipad'];
 
 // Newest versions known to the app (December 2026). "Update" moves a user agent to these.
-const LATEST = { chrome: '159.0.8154.59', base: '159.0.8154.59', firefox: 162, safari: '27.2', ios: '27_2', edge: '159.0.4402.55', opera: '142.0.6098.32', operaAndroid: '90.0.4900.99',
+const LATEST = { chrome: '159.0.8154.59', beta: '160.0.8195.28', base: '159.0.8154.59', firefox: 162, android: 16, safari: '27.2', ios: '27_2', edge: '159.0.4402.55', opera: '142.0.6098.32', operaAndroid: '90.0.4900.99',
   vivaldi: '8.3.4191.47', yandex: '26.8.0.2150', samsung: '29.0', uc: '17.9.9.1999' };
 // Each Chrome version has its own build number. A version is only used together with its real build.
 const BUILDS = { 150: 7871, 151: 7922, 152: 7977, 153: 8010, 154: 8037, 155: 8059, 156: 8078, 157: 8103, 158: 8127, 159: 8154 };
@@ -34,10 +34,20 @@ function setLatest(o) {
   if (o && /^\d+\.\d+\.\d+\.\d+$/.test(o.chrome || '') && parseInt(o.chrome, 10) >= chromeMajor()) {
     LATEST.chrome = o.chrome; BUILDS[parseInt(o.chrome, 10)] = +o.chrome.split('.')[2];
   }
+  if (o && /^\d+\.\d+\.\d+\.\d+$/.test(o.beta || '') && parseInt(o.beta, 10) >= parseInt(LATEST.beta, 10) && parseInt(o.beta, 10) >= chromeMajor()) LATEST.beta = o.beta;
   if (o && Number.isInteger(o.firefox) && o.firefox >= LATEST.firefox) LATEST.firefox = o.firefox;
+  if (o && /^\d+\.\d+\.\d+\.\d+$/.test(o.edge || '') && parseInt(o.edge, 10) >= parseInt(LATEST.edge, 10)) { LATEST.edge = o.edge; EDGE[parseInt(o.edge, 10)] = +o.edge.split('.')[2]; }
+  // iOS and Safari move together: "27.2" -> ios 27_2, safari 27.2 (never backwards)
+  if (o && /^\d+\.\d+$/.test(o.ios || '')) {
+    const [a, b] = o.ios.split('.').map(Number), [ca, cb] = LATEST.ios.split('_').map(Number);
+    if (a > ca || (a === ca && b >= cb)) { LATEST.ios = `${a}_${b}`; LATEST.safari = `${a}.${b}`; if (!IOS.includes(LATEST.ios)) IOS.push(LATEST.ios); if (!SAFARI.includes(LATEST.safari)) SAFARI.push(LATEST.safari); }
+  }
+  if (o && Number.isInteger(o.android) && o.android >= (LATEST.android || 0)) LATEST.android = o.android;
 }
 const WK = 'AppleWebKit/537.36 (KHTML, like Gecko)';
-const major = () => pick(Object.keys(BUILDS).map(Number).slice(-10));
+let SPREAD = 10; // how many of the newest Chrome versions may be picked (3 = only the freshest)
+const setSpread = n => { SPREAD = Math.max(1, Math.min(10, n | 0 || 10)); };
+const major = () => pick(Object.keys(BUILDS).map(Number).slice(-SPREAD));
 const full = (m = major()) => `${m}.0.${BUILDS[m]}.${between(30, 199)}`;
 const edgeMajor = () => +pick(Object.keys(EDGE));
 const edgeVer = m => `${m}.0.${EDGE[m]}.${between(20, 199)}`;
@@ -107,7 +117,7 @@ function iosUA(browser, kind) {
 
 function build(browser, os) {
   if (!Object.hasOwn(SUPPORT, browser) || !SUPPORT[browser].includes(os)) return '';
-  if (browser === 'chromebeta') return build('chrome', os).replace(/Chrome\/[\d.]+/, `Chrome/160.0.8195.${between(19, 35)}`);
+  if (browser === 'chromebeta') { const [m, , b] = LATEST.beta.split('.'); return build('chrome', os).replace(/Chrome\/[\d.]+/, `Chrome/${m}.0.${b}.${between(20, 60)}`); }
   if (os === 'android') return androidUA(browser);
   if (os === 'iphone' || os === 'ipad') return iosUA(browser, os);
   if (browser === 'firefox') return firefoxDesktop(os);
@@ -132,9 +142,9 @@ function generate(spec, uses, current) {
   return '';
 }
 // Moves the browser version inside a user agent to the newest one and leaves everything else (device, system) alone.
-function latestUA(ua) {
+function latestUA(ua, opts) {
   let out = String(ua || '');
-  const L = LATEST, ff = L.firefox, android = /Android/.test(out);
+  const L = opts && opts.beta ? { ...LATEST, chrome: LATEST.beta } : LATEST, ff = L.firefox, android = /Android/.test(out);
   // Edge and Opera follow their own release, so their Chrome number stays the one that release is built on.
   const own = /Edg(A|iOS)?\/|OPR\//.test(out) && !android, chrome = own ? L.base : L.chrome, cm = parseInt(chrome, 10);
   const webkit = /iPhone|iPad/.test(out) && !/CriOS|FxiOS|EdgiOS/.test(out);
@@ -154,4 +164,9 @@ function latestUA(ua) {
   r(/Version\/[\d.]+ Safari/, `Version/${L.safari} Safari`);
   return { ua: out, changed: out !== String(ua || '') };
 }
-module.exports = { latestUA, setLatest, LATEST, generate, build, MAX_USES, useKey, SUPPORT, BROWSERS, SYSTEMS, DEVICE_TYPES: SYSTEMS };
+// The same user agent on the other Chrome channel (stable <-> beta): only the Chrome number changes.
+function asChannel(ua, beta) {
+  const v = beta ? LATEST.beta : LATEST.chrome, m = parseInt(v, 10);
+  return String(ua || '').replace(/(Chrome|CriOS)\/\d+\.0\.0\.0/, (_, n) => `${n}/${m}.0.0.0`).replace(/(Chrome|CriOS)\/\d+\.(?!0\.0\.0)[\d.]+/, (_, n) => `${n}/${v}`);
+}
+module.exports = { setSpread, asChannel, latestUA, setLatest, LATEST, generate, build, MAX_USES, useKey, SUPPORT, BROWSERS, SYSTEMS, DEVICE_TYPES: SYSTEMS };

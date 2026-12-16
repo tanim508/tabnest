@@ -5,13 +5,25 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; img-src 'self' data: https: http:; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Tabnest</title>
+<script src="boot.js"></script>
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+<div id="splash" class="splash" aria-live="polite">
+  <div class="splash-glow"></div>
+  <div class="splash-core">
+    <div class="splash-mark"><span class="ring r1"></span><span class="ring r2"></span><img src="icon.png" alt=""></div>
+    <div class="splash-name">Tabnest</div>
+    <div class="splash-tag">Every account. Its own world.</div>
+    <div class="splash-bar"><i id="splashFill"></i></div>
+    <div class="splash-step" id="splashStep">Starting up</div>
+  </div>
+</div>
+<div class="routebar" id="routebar"></div>
 <aside class="side" id="side">
   <div class="brand">
     <img class="logo" src="icon.png" alt="">
-    <span class="bname">Tabnest</span>
+    <span class="bname">Tabnest<small>v2</small></span>
     <button class="icon sm" id="collapse" title="Collapse sidebar"></button>
   </div>
   <div class="sect"><span class="label">Accounts</span></div>
@@ -22,9 +34,11 @@
   <button class="navitem" id="navApp" title="Open Facebook, TikTok, YouTube... like phone apps"></button>
   <button class="navitem" id="navWeb" title="Web search and quick sites"></button>
   <button class="navitem" id="navVpn" title="VPN servers and IP check"></button>
+  <button class="navitem" id="navCloud" title="Cloud devices: separate virtual phones, tablets and PCs"></button>
   <div class="grow"></div>
+  <button class="navitem" id="navBin" title="Deleted accounts, apps and servers wait here"></button>
   <button class="navitem" id="navSocial" title="Log in to social media accounts"></button>
-  <button class="navitem" id="navUA" title="Add your own user agents"></button>
+  <button class="navitem" id="navUA" title="Auto user agent maker, input list and app user agents"></button>
   <div id="update" class="update hidden"></div>
   <div class="foot">
     <button class="icon" id="settings" title="Settings"></button>
@@ -37,25 +51,30 @@
   <section id="browse" class="view">
     <div class="tabstrip" id="tabs"></div>
     <div class="toolbar">
+      <div class="loadbar" id="loadbar"></div>
       <button class="icon" id="back" title="Back"></button>
       <button class="icon" id="forward" title="Forward"></button>
       <button class="icon" id="reload" title="Reload"></button>
       <div class="urlwrap"><span id="lock" class="lock"></span><input id="url" class="url" placeholder="Search or type a web address" spellcheck="false" autocomplete="off"><button class="star" id="star" title="Bookmark (Ctrl+D)"></button></div>
+      <button class="btn primary" id="goBtn" title="Open the address or search">Go</button>
       <select id="device" class="dev" title="View as"><option value="desktop">Desktop</option><option value="android">Android phone</option><option value="iphone">iPhone</option></select>
+      <button class="btn" id="tabPanel" title="Control all tabs of this account"></button>
+      <button class="btn" id="linkLogin" title="Log in with a saved social or email account"></button>
       <button class="btn" id="quickClear" title="Clear history, cache or logins of this account"></button>
     </div>
+    <div class="infostrip" id="tabInfo"></div>
     <div id="empty" class="empty"></div>
   </section>
   <section id="app" class="view hidden"></section>
   <section id="web" class="view hidden"></section>
   <section id="vpn" class="view hidden"></section>
+  <section id="cloud" class="view hidden"></section>
   <section id="play" class="view hidden">
     <div class="playbar" id="playbar">
       <select id="playAcc" class="dev" title="Account used for these videos"></select>
       <span class="uagrp" id="playUA" title="User agent: pick a browser and a device, the videos reload at once"></span>
       <button class="btn" id="playSetup" title="User agent, VPN, proxy, MAC address"></button>
-      <div class="feeds" id="playFeeds" title="Open a video feed"></div>
-      <select id="playSize" class="dev" title="Video size"><option value="fit" selected>Fit screen (even)</option><option value="xs">Tiny</option><option value="s">Small</option><option value="m">Medium</option><option value="l">Large</option></select>
+      <select id="playSize" class="dev" title="Video size"><option value="xs" selected>Tiny</option><option value="s">Small</option><option value="m">Medium</option><option value="l">Large</option><option value="fit">Fit screen (even)</option><option value="full">Full screen</option></select>
       <button class="btn" id="playPanel"></button>
       <div class="seg" id="playTarget" title="Which videos the buttons control">
         <button data-t="all">All</button><button data-t="sel">Selected <b id="selCount">0</b></button>
@@ -65,6 +84,8 @@
       <span class="grow"></span>
       <span id="playCount" class="count"></span>
       <input id="playLink" class="text" placeholder="Paste video link, press Enter" spellcheck="false">
+      <button class="btn" id="playAccounts" title="Accounts only for Play Video"></button>
+      <button class="btn" id="playLogin" title="Log in with a saved social or email account"></button>
       <button class="btn" id="playSocial">Social accounts</button>
       <button class="btn primary" id="playAdd"></button>
       <button class="btn danger" id="playClear"></button>
@@ -76,6 +97,7 @@
 <div id="confirm" class="modal top hidden"></div>
 <div id="lockscreen" class="lockscreen hidden"></div>
 <script src="brands.js"></script>
+<script src="devpreview.js"></script>
 <script src="renderer.js"></script>
 <script src="uaui.js"></script>
 </body>

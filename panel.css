@@ -74,3 +74,73 @@ body.cp2{display:flex;flex-direction:column;height:100vh;overflow:hidden;backgro
 .cp2 .hint2{color:#929bb8;font-size:11.5px;line-height:1.4;margin:0}
 .cp2 .warn2{color:#ffb86b}
 .cp2 .cp-text{background:#0a0e1a;border:1px solid #222a47;color:#eef1fb;border-radius:10px;padding:8px 10px;font:inherit;width:100%}
+
+/* v2.0.0 compact control panel */
+.cp2 .cp-head{padding:8px 12px}
+.cp2 .cp-logo{width:28px;height:28px;border-radius:8px}
+.cp2 .cp-title b{font-size:13.5px}
+.cp2 .cp-body{padding:8px;gap:8px}
+.cp2 .card2{padding:8px 10px;gap:7px;border-radius:12px}
+.cp2 .card2>h3{cursor:pointer;font-size:11px;user-select:none}
+.cp2 .card2>h3 .chev{margin-left:auto;display:grid;place-items:center;transition:transform .15s}
+.cp2 .card2>h3 .chev .ic2{width:16px;height:16px;color:#929bb8}
+.cp2 .card2.shut>h3 .chev{transform:rotate(-90deg)}
+.cp2 .card2.shut>.cbody{display:none}
+.cp2 .cbody{display:flex;flex-direction:column;gap:7px}
+.cp2 .grid4{gap:5px}.cp2 .grid3{gap:5px}.cp2 .grid2{gap:5px}
+.cp2 .cbtn{flex-direction:row;gap:5px;padding:6px 4px;min-height:32px;border-radius:9px;font-size:11px}
+.cp2 .cbtn .ic2{width:14px;height:14px;flex:none}
+.cp2 .mini2{padding:4px 8px;font-size:11px;border-radius:8px}
+.cp2 .mini2 .ic2{width:13px;height:13px}
+.cp2 .tgl{padding:6px 8px;border-radius:9px;gap:8px}
+.cp2 .tgl .tx b{font-size:12px}.cp2 .tgl .tx small{font-size:10.5px}
+.cp2 .tgl .sw{width:30px;height:17px}.cp2 .tgl .sw::after{width:13px;height:13px}
+.cp2 .tgl:has(input:checked) .sw::after{transform:translateX(13px)}
+.cp2 .startbtn{padding:9px;font-size:13px;border-radius:11px}
+.cp2 input[type=number],.cp2 select{padding:5px 8px;border-radius:8px;font-size:12px}
+.cp2 .chip2{padding:2px 9px;font-size:11px}
+.cp2 .stat b{font-size:14px}
+.cp2 .vlist{max-height:140px}
+
+/* v2.0.0 tabs and polish */
+.cp2 .tabs2{position:sticky;top:-8px;z-index:5;display:flex;gap:4px;padding:4px;background:#0a0e1a;border:1px solid #222a47;border-radius:12px;box-shadow:0 6px 14px #0008}
+.cp2 .tabs2 button{flex:1;display:flex;align-items:center;justify-content:center;gap:5px;border:0;background:none;color:#929bb8;border-radius:9px;padding:6px 4px;font-size:11.5px;font-weight:600}
+.cp2 .tabs2 button .ic2{width:13px;height:13px}
+.cp2 .tabs2 button:hover{background:#151b30;color:#dfe4f7}
+.cp2 .tabs2 button.on{background:linear-gradient(135deg,#6f8cff,#9b6bff);color:#fff}
+
+.cp2 .card2{background:linear-gradient(180deg,#11172b,#0d1222);box-shadow:0 2px 10px #0006}
+.cp2 .cbtn{background:#141a2e}
+.cp2 .cbtn:hover:not(:disabled){box-shadow:0 0 0 1px #3b4770 inset}
+.cp2 .cp-head{background:linear-gradient(120deg,#16203f,#241846)}
+.cp2 .vrow{padding:3px 6px;border-radius:8px}
+.cp2 .vrow span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}
+
+/* v2.0.0 sections instead of tabs */
+.cp2 .sec2{display:flex;align-items:center;gap:8px;margin:6px 2px 0;font-size:11px;letter-spacing:1.2px;text-transform:uppercase;font-weight:700;color:#b9c3ee}
+.cp2 .sec2::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,#3b4770,transparent)}
+.cp2 .lnk{width:100%;resize:vertical;background:#0a0e1a;border:1px solid #222a47;border-radius:9px;color:#eef1fb;padding:6px 8px;font:12px "Segoe UI",system-ui,sans-serif}
+.cp2 .startbtn.stop{background:linear-gradient(135deg,#ff6b81,#d6336c)}
+.cp2 .logbox{display:flex;flex-direction:column;gap:2px;max-height:200px;overflow:auto}
+.cp2 .logrow{font-size:11px;color:#929bb8;padding:2px 4px;border-radius:6px}
+.cp2 .logrow:nth-child(odd){background:#0d1222}
+
+/* blue tick that turns commands on */
+.cp2 .bluetick{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:10px;border:1px solid #262d4a;background:#141a2e;cursor:pointer}
+.cp2 .bluetick input{position:absolute;opacity:0;pointer-events:none}
+.cp2 .bluetick .box{width:22px;height:22px;border-radius:50%;border:2px solid #4a5580;display:grid;place-items:center;flex:none;transition:background .15s,border-color .15s}
+.cp2 .bluetick .box::after{content:"";width:6px;height:11px;border:solid #fff;border-width:0 2.5px 2.5px 0;transform:rotate(45deg) translate(-1px,-1px);opacity:0;transition:opacity .15s}
+.cp2 .bluetick input:checked+.box{background:#1d9bf0;border-color:#1d9bf0;box-shadow:0 0 0 3px #1d9bf033}
+.cp2 .bluetick input:checked+.box::after{opacity:1}
+.cp2 .bluetick .tx b{display:block;font-size:12.5px}
+.cp2 .bluetick .tx small{display:block;color:#929bb8;font-size:10.5px}
+.cp2 .startbtn:disabled{opacity:.45;cursor:not-allowed}
+.cp2 textarea.lnk:disabled{opacity:.55}
+
+/* every panel icon has a size, so none can grow to fill the card */
+.cp2 .ic2{width:16px;height:16px;flex:none;display:block}
+.cp2 .cp-logo .ic2{width:18px;height:18px}
+.cp2 .cp-iconbtn .ic2{width:16px;height:16px}
+.cp2 .startbtn .ic2{width:18px;height:18px}
+.cp2 .tgl .ic2{width:18px;height:18px}
+.cp2 .card2>h3 .chev .ic2{width:16px;height:16px}

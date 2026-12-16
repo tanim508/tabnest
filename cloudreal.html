@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="bn"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Tab Nest Store</title>
+<style>body{margin:0;padding:16px;font:14px "Segoe UI",system-ui,sans-serif;background:#0f1530;color:#fff}h1{font-size:20px}button,select{font:inherit;border:0;border-radius:999px;padding:8px 16px;margin:3px}.a{display:flex;align-items:center;background:#ffffff1a;border-radius:16px;padding:8px 14px;margin:8px 0}.a b{flex:1}</style></head>
+<body><h1>Tab Nest Store</h1><div id="top"></div><p id="msg"></p><div id="list"></div>
+<script>
+var API = window.tnDevice, $ = function (i) { return document.getElementById(i); };
+function el(t, x, f) { var e = document.createElement(t); e.textContent = x; if (f) e.onclick = f; return e; }
+function act(op, id) { $('msg').textContent = 'অপেক্ষা করুন…'; API.invoke('cdev:real', op, id).then(function (m) { $('msg').textContent = m; load(); }); }
+function load() {
+  API.invoke('cdev:real', 'state').then(function (s) {
+    var top = $('top'); top.replaceChildren();
+    if (s.error) $('msg').textContent = s.error;
+    if (s.avds) {
+      var sel = document.createElement('select'); sel.append(new Option('ফোন বাছুন', ''));
+      s.avds.forEach(function (a) { sel.append(new Option(a, a, false, a === s.avd)); });
+      sel.onchange = function () { act('pick', sel.value); };
+      top.append(sel, el('button', s.on ? 'ফোন চালু আছে' : 'ফোন চালু করুন', function () { act('start', ''); }));
+    }
+    top.append(el('button', 'রিফ্রেশ', load));
+    $('list').replaceChildren.apply($('list'), s.apps.map(function (a) {
+      var row = el('div', ''); row.className = 'a'; row.append(el('b', a.n + (a.p ? ' 📌' : '')));
+      if (a.i) row.append(el('button', 'Open', function () { act('open', a.id); }));
+      else row.append(el('button', 'Get', function () { act('get', a.id); }));
+      return row;
+    }));
+  });
+}
+load();
+setInterval(function () { if (document.visibilityState === 'visible' && !(document.activeElement && document.activeElement.tagName === 'SELECT')) load(); }, 30000);
+</script></body></html>

@@ -5,16 +5,17 @@
 <style>
 *{box-sizing:border-box}
 body{margin:0;min-height:100vh;display:grid;place-content:center;gap:26px;justify-items:center;padding:24px;color:#e7ecf5;font:15px "Segoe UI Variable","Segoe UI",system-ui,sans-serif;
-background:radial-gradient(900px 500px at 50% -10%,rgba(99,132,255,.22),transparent 60%),radial-gradient(700px 400px at 90% 110%,rgba(79,209,197,.12),transparent 60%),#080a12}
-img{width:64px;height:64px;border-radius:16px;animation:rise .5s ease-out both}
+background:radial-gradient(900px 500px at 50% -10%,rgba(111,140,255,.26),transparent 60%),radial-gradient(700px 440px at 92% 112%,rgba(165,107,255,.18),transparent 60%),radial-gradient(600px 400px at 0% 100%,rgba(34,211,238,.1),transparent 60%),#070913}
+img{width:68px;height:68px;border-radius:21px;box-shadow:0 14px 40px rgba(111,140,255,.45);animation:rise .6s cubic-bezier(.22,.9,.3,1) both,float 5s 1s ease-in-out infinite}
+@keyframes float{50%{transform:translateY(-6px)}}
 form{width:min(580px,88vw);animation:rise .5s .05s ease-out both}
-input{width:100%;padding:15px 20px;border-radius:999px;border:1px solid #243047;background:rgba(20,26,40,.85);color:inherit;font:inherit;outline:none;transition:border-color .15s,box-shadow .15s}
+input{width:100%;padding:16px 22px;border-radius:999px;border:1px solid #243047;background:rgba(14,18,34,.8);backdrop-filter:blur(8px);color:inherit;font:inherit;outline:none;transition:border-color .15s,box-shadow .15s}
 input:focus{border-color:#6f8cff;box-shadow:0 0 0 4px rgba(111,140,255,.16)}
 nav{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;animation:rise .5s .1s ease-out both}
-a{color:inherit;text-decoration:none;padding:10px 18px;border-radius:12px;background:rgba(24,32,48,.8);border:1px solid #243047;transition:transform .15s,background .15s,border-color .15s}
-a:hover{background:#1f2a40;border-color:#3a4b6e;transform:translateY(-2px)}
+a{color:inherit;text-decoration:none;padding:10px 18px;border-radius:14px;background:rgba(20,26,48,.75);border:1px solid #243047;transition:transform .3s cubic-bezier(.34,1.45,.5,1),background .2s,border-color .2s,box-shadow .2s}
+a:hover{background:#1c2548;border-color:#5468b0;transform:translateY(-3px);box-shadow:0 10px 24px rgba(0,0,0,.35)}
 header{text-align:center;animation:rise .5s ease-out both}
-#clock{font-size:64px;font-weight:200;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+#clock{font-size:68px;font-weight:200;letter-spacing:-.03em;font-variant-numeric:tabular-nums;background:linear-gradient(180deg,#fff,#aab6ff);-webkit-background-clip:text;background-clip:text;color:transparent}
 #hello{color:#98a2bd}
 @keyframes rise{from{opacity:0;transform:translateY(8px)}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}

@@ -16,7 +16,7 @@ const $ = s => document.querySelector(s);
 const BR = window.TNBrand || null; // real brand logos (brands.js)
 const brandBadge = (url, px) => { const k = BR && BR.brandOf(url); return k ? BR.brandIcon(k, px) : null; };
 let S = null;
-const ui = { playStep: 'setup', size: 'fit', big: null, collapsed: false, selected: new Set(), target: 'all', playAcc: null, appAcc: null, webTarget: 'here', lastMode: null };
+const ui = { linkSeen: 0, playStep: 'setup', size: 'xs', big: null, collapsed: false, selected: new Set(), target: 'all', playAcc: null, appAcc: null, webTarget: 'here', lastMode: null };
 
 /* ---------- tiny helpers ---------- */
 function h(tag, props = {}, ...kids) {
@@ -42,7 +42,7 @@ const ICONS = {
   reload: 'M23 4v6h-6|M1 20v-6h6|M3.5 9a9 9 0 0114.85-3.36L23 10|M1 14l4.64 4.36A9 9 0 0020.5 15',
   plus: 'M12 5v14|M5 12h14', close: 'M18 6L6 18|M6 6l12 12', play: 'M6 4l14 8-14 8z', pause: 'M7 4v16|M17 4v16',
   volume: 'M11 5L6 9H2v6h4l5 4V5z|M19 5a10 10 0 010 14|M15.5 8.5a5 5 0 010 7', mute: 'M11 5L6 9H2v6h4l5 4V5z|M23 9l-6 6|M17 9l6 6',
-  up: 'M18 15l-6-6-6 6', down: 'M6 9l6 6 6-6', trash: 'M3 6h18|M8 6V4h8v2|M19 6l-1 14H6L5 6',
+  up: 'M18 15l-6-6-6 6', down: 'M6 9l6 6 6-6', trash: 'M3 6h18|M8 6V4h8v2|M19 6l-1 14H6L5 6', users: 'M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2|M9 11a4 4 0 100-8 4 4 0 000 8z|M23 21v-2a4 4 0 00-3-3.87|M16 3.13a4 4 0 010 7.75',
   external: 'M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6|M15 3h6v6|M10 14L21 3',
   menu: 'M3 12h18|M3 6h18|M3 18h18', more: 'M5 12h.01|M12 12h.01|M19 12h.01',
   grid: 'M3 3h7v7H3z|M14 3h7v7h-7z|M14 14h7v7h-7z|M3 14h7v7H3z',
@@ -57,7 +57,13 @@ Object.assign(ICONS, {
   search: 'M11 3a8 8 0 100 16 8 8 0 000-16z|M21 21l-4.3-4.3',
   expand: 'M15 3h6v6|M9 21H3v-6|M21 3l-7 7|M3 21l7-7', shrink: 'M4 14h6v6|M20 10h-6V4|M14 10l7-7|M3 21l7-7',
   chevL: 'M15 18l-6-6 6-6', chevR: 'M9 18l6-6-6-6',
-  home: 'M3 11l9-8 9 8|M5 10v10h14V10|M10 20v-6h4v6', minus: 'M5 12h14'
+  home: 'M3 11l9-8 9 8|M5 10v10h14V10|M10 20v-6h4v6', minus: 'M5 12h14',
+  cloud: 'M18 10h-1.26A8 8 0 109 20h9a5 5 0 000-10z', tablet: 'M6 2h12a2 2 0 012 2v16a2 2 0 01-2 2H6a2 2 0 01-2-2V4a2 2 0 012-2z|M12 18h.01',
+  monitor: 'M4 3h16a2 2 0 012 2v10a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2z|M8 21h8|M12 17v4',
+  laptop: 'M20 16V7a2 2 0 00-2-2H6a2 2 0 00-2 2v9m16 0H4m16 0l1.28 2.55a1 1 0 01-.9 1.45H3.62a1 1 0 01-.9-1.45L4 16',
+  power: 'M18.36 6.64a9 9 0 11-12.73 0|M12 2v10', edit: 'M12 20h9|M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z', stop: 'M7 7h10v10H7z',
+  link: 'M10 13a5 5 0 007.07 0l3-3a5 5 0 00-7.07-7.07l-1.5 1.5|M14 11a5 5 0 00-7.07 0l-3 3a5 5 0 007.07 7.07l1.5-1.5',
+  cpu: 'M5 5h14v14H5z|M9 9h6v6H9z|M9 2v3|M15 2v3|M9 19v3|M15 19v3|M2 9h3|M2 15h3|M19 9h3|M19 15h3', clock: 'M12 2a10 10 0 100 20 10 10 0 000-20z|M12 6v6l4 2'
 });
 function ic(name, size = 16) {
   const s = document.createElementNS(NS, 'svg');
@@ -70,6 +76,15 @@ function toast(msg) {
   const t = h('div', { class: 'toast' }, msg);
   document.body.append(t); setTimeout(() => t.remove(), 2400);
 }
+const onColor = hex => { const m = /^#([0-9a-f]{6})$/i.exec(hex || ''); if (!m) return '#0b0f17'; const n = parseInt(m[1], 16); return (0.299 * (n >> 16 & 255) + 0.587 * (n >> 8 & 255) + 0.114 * (n & 255)) > 118 ? '#0b0f17' : '#fff'; };
+const navIcon = (name, size = 17) => h('span', { class: 'nico' }, ic(name, size));
+// A thin light sweeps across the top and the cards of the new page rise one after another.
+let enterTimer = 0;
+function pageEnter() {
+  const bar = $('#routebar'); bar.classList.remove('go'); void bar.offsetWidth; bar.classList.add('go');
+  document.body.classList.add('entering');
+  clearTimeout(enterTimer); enterTimer = setTimeout(() => document.body.classList.remove('entering'), 1000);
+}
 const niceVersion = () => String(S && S.version || '').replace(/[:_]/g, '.'); // always 1.5.0, never 1:5:0
 const active = () => S.profiles.find(p => p.id === S.activeProfileId);
 const curTab = () => S.tabs.find(t => t.id === S.activeTabId);
@@ -77,14 +92,15 @@ const curTab = () => S.tabs.find(t => t.id === S.activeTabId);
 /* ---------- modal layers ---------- */
 let overlayCount = 0;
 function overlay(d) { const was = overlayCount > 0; overlayCount = Math.max(0, overlayCount + d); if ((overlayCount > 0) !== was) tn.invoke('ui:overlay', overlayCount > 0); }
-let modalOpen = false, onModalClose = null;
+let modalOpen = false, onModalClose = null, lastClose = 0;
 function openModal(title, body, wide) {
   const m = $('#modal');
-  m.replaceChildren(h('div', { class: 'card' + (wide ? ' wide' : '') }, h('div', { class: 'card-head' }, h('h3', {}, title), h('button', { class: 'x', onclick: closeModal, title: 'Close' }, ic('close'))), body));
+  m.replaceChildren(h('div', { class: 'card' + (wide ? ' wide' : '') + (performance.now() - lastClose < 120 ? ' still' : '') }, h('div', { class: 'card-head' }, h('h3', {}, title), h('button', { class: 'x', onclick: closeModal, title: 'Close' }, ic('close'))), body));
   m.classList.remove('hidden');
   if (!modalOpen) { modalOpen = true; overlay(1); }
 }
 function closeModal() {
+  lastClose = performance.now();
   $('#modal').classList.add('hidden');
   if (modalOpen) { modalOpen = false; overlay(-1); }
   if (onModalClose) { const f = onModalClose; onModalClose = null; f(); }
@@ -300,6 +316,8 @@ function profileModal(p) {
   const vpn = serverSelect(p && p.vpnId);
   const bypass = h('input', { class: 'text', placeholder: 'e.g. *.example.com, 192.168.0.1', spellcheck: 'false', value: p ? p.bypass || '' : '' });
   const notes = h('input', { class: 'text', placeholder: 'Note', maxlength: '200', value: p ? p.notes : '' });
+  const startUrl = h('textarea', { class: 'text', rows: '3', placeholder: 'One link per line, up to 5. Example:\nhttps://www.tiktok.com/@name/video/123', spellcheck: 'false', autocomplete: 'off' });
+  startUrl.value = p ? p.startUrl || '' : '';
   const check = (label, on, hint) => { const c = h('input', { type: 'checkbox', checked: on }); return { c, node: h('label', { class: 'opt' }, c, h('span', {}, h('b', {}, label), hint ? h('small', {}, hint) : null)) }; };
   const fp = check('Hide my real browser details', !p || p.antiFp, 'Platform, browser data, graphics card and canvas all follow the user agent, so the browser is hard to recognise.');
   const rtc = check('Block WebRTC leaks completely', p && p.strictRtc, 'No video-call technology can reveal an address outside the proxy. Calls may stop working.');
@@ -308,7 +326,7 @@ function profileModal(p) {
   const save = async () => {
     if (!name.value.trim()) { go(0); return name.focus(); }
     const r = await tn.invoke('profile:save', p ? p.id : null, {
-      name: name.value, type: type.value, color, ua: ua.get(), lang: lang.get(), notes: notes.value,
+      name: name.value, type: type.value, color, ua: ua.get(), lang: lang.get(), notes: notes.value, startUrl: startUrl.value,
       proxy: px.get(), vpnId: vpn.value, bypass: bypass.value, antiFp: fp.c.checked, strictRtc: rtc.c.checked, wipeOnExit: wipe.c.checked
     });
     if (PROXY_ERR[r]) { go(1); return toast(PROXY_ERR[r]); }
@@ -328,6 +346,7 @@ function profileModal(p) {
       h('div', { class: 'cols' }, h('div', { class: 'field' }, h('label', {}, 'Name'), name), h('div', { class: 'field' }, h('label', {}, 'Platform'), type)),
       h('div', { class: 'field' }, h('label', {}, 'Colour'), sw),
       ...ua.nodes, macField(), lang.node,
+      h('div', { class: 'field' }, h('label', {}, 'Links that open when you press +'), startUrl, h('small', { class: 'hint' }, 'One link opens in one tab, two links open in two tabs, and so on up to 5. More tabs are opened by hand. Leave empty for the normal new tab page.')),
       h('div', { class: 'field' }, h('label', {}, 'Note'), notes),
       h('p', { class: 'hint' }, 'Every tab of this account uses this user agent and language. Each account keeps its own logins and site data, separate from every other account. Changing them reloads this account\'s tabs.'))],
     ['Proxy setup', 'VPN server, proxy, bypass list', h('div', { class: 'stack' },
@@ -379,6 +398,15 @@ function clearModal() {
     h('p', { class: 'hint' }, 'Other accounts are never touched.')));
 }
 
+/* ---------- online update log ---------- */
+function updateLogModal() {
+  const U = S.cloudUpd || {}, log = U.log || [];
+  openModal('Online update log', h('div', { class: 'stack' },
+    h('p', { class: 'hint' }, `Checked ${timeAgo(U.at)}${U.at && !U.online ? ' (offline, retries when the internet is back)' : ''} | ${U.checks || 0} checks so far. Tabnest looks for new versions every hour and when the internet returns, then updates every cloud device.`),
+    ...(log.length ? log.map(x => h('div', { class: 'server' },
+      h('div', { class: 'grow' }, h('b', {}, x.changes.length ? x.changes.join(', ') : 'Devices brought to the newest versions'), h('div', { class: 'hint' }, `${new Date(x.at).toLocaleString()} | ${x.devices} device${x.devices === 1 ? '' : 's'} updated`))))
+      : [h('p', { class: 'hint' }, 'No new version found yet. This list fills when a browser or system update comes out.')])));
+}
 /* ---------- settings ---------- */
 const updText = () => {
   const u = S.update;
@@ -393,7 +421,7 @@ const updText = () => {
 function settingsModal(tab = 'general') {
   const body = h('div');
   const head = h('div', { class: 'tabsrow' });
-  const sections = { general: 'General', email: 'Email login', linked: 'Linked accounts', security: 'Security', downloads: 'Downloads', bin: 'Recycle bin', updates: 'Updates', privacy: 'Privacy and data', extensions: 'Extensions', about: 'About' };
+  const sections = { general: 'General', email: 'Email login', security: 'Security', downloads: 'Downloads', updates: 'Updates', privacy: 'Privacy and data', extensions: 'Extensions', about: 'About' };
   const show = async t => {
     tab = t;
     head.replaceChildren(...Object.entries(sections).map(([k, l]) => h('button', { class: k === t ? 'on' : '', onclick: () => show(k) }, l)));
@@ -454,21 +482,25 @@ async function sectionBody(t) {
       if (await tn.invoke('link:add', sel.value, name.value) === 'ok') { toast('Log in inside the new window'); show2('linked'); }
     };
     return h('div', { class: 'stack' },
-      h('p', { class: 'hint' }, 'You type your email and password on the real website. Tabnest keeps the login session, not your password.'),
+      h('p', { class: 'hint' }, 'Log in once to each site here. It stays logged in like on your phone or computer. You type your password on the real website, Tabnest keeps the login session, not your password. Then pick the account in Play Video.'),
       ...(list.length ? list.map(x => h('div', { class: 'server' },
         h('div', { class: 'grow' }, h('b', {}, x.name), h('div', { class: 'hint' }, `${platLabel(x.type)} | ${x.signedIn ? 'Logged in' : 'Not logged in'}`)),
         h('button', { class: 'btn', onclick: () => tn.invoke('link:login', x.id) }, x.signedIn ? 'Open' : 'Log in'),
+        h('button', { class: 'btn', title: 'Use this login in another account', onclick: () => pickProfileFor(x) }, 'Use on...'),
+        h('button', { class: 'btn', title: 'Use this account for Play Video', onclick: () => { if (S.play.tiles.length && S.play.profileId !== x.id) return toast('Clear the current videos first, then pick this account'); ui.playAcc = x.id; closeModal(); tn.invoke('mode:set', 'play'); toast(`Play Video uses "${x.name}"`); } }, 'Use in Play'),
         x.signedIn ? h('button', { class: 'btn', onclick: async () => { if (await ask(`Log out "${x.name}"?`, 'Log out')) await tn.invoke('link:logout', x.id); show2('linked'); } }, 'Log out') : null,
         h('button', { class: 'btn danger', title: 'Remove', onclick: async () => { if (await ask(`Move "${x.name}" to the recycle bin?`, 'Move to bin', true)) await tn.invoke('profile:delete', x.id); show2('linked'); } }, ic('trash', 14))))
         : [h('p', { class: 'hint' }, 'No linked account yet.')]),
-      h('div', { class: 'row' }, sel, name, h('button', { class: 'btn primary', onclick: add }, 'Link')),
-      h('button', { class: 'btn', onclick: () => show2('linked') }, 'Refresh status'), (() => { const box = h('textarea', { class: 'text uabox', rows: '3', placeholder: 'Import many, one per line: facebook, My page' }); return h('div', { class: 'stack' }, box, h('button', { class: 'btn', onclick: async () => { const n = await tn.invoke('link:import', box.value); toast(`${n} accounts imported. Open each one to log in`); show2('linked'); } }, 'Import accounts')); })());
+      h('div', { class: 'stack card' }, h('div', { class: 'field' }, h('label', {}, 'Site'), sel), h('div', { class: 'field' }, h('label', {}, 'Name for this account'), name), h('button', { class: 'btn primary', onclick: add }, 'Link account')),
+      h('button', { class: 'btn', onclick: () => show2('linked') }, 'Refresh status'), (() => { const box = h('textarea', { class: 'text uabox', rows: '3', placeholder: 'Import many, one per line: facebook, My page' }); const d = h('details', { class: 'stack' }, h('summary', { class: 'hint', style: 'cursor:pointer' }, 'Import many accounts (optional)'), h('div', { class: 'stack' }, box, h('button', { class: 'btn', onclick: async () => { const n = await tn.invoke('link:import', box.value); toast(`${n} accounts imported. Open each one to log in`); show2('linked'); } }, 'Import accounts'))); return d; })());
   }
   if (t === 'general') {
     const toggle = h('input', { type: 'checkbox', checked: S.settings.clearOnExit });
     toggle.addEventListener('change', () => tn.invoke('settings:set', 'clearOnExit', toggle.checked));
     const gpu = h('input', { type: 'checkbox', checked: S.settings.gpu });
     gpu.addEventListener('change', () => { tn.invoke('settings:set', 'gpu', gpu.checked); toast('Restart Tabnest to apply'); });
+    const lite = h('input', { type: 'checkbox', checked: document.documentElement.classList.contains('lite') });
+    lite.addEventListener('change', () => { document.documentElement.classList.toggle('lite', lite.checked); try { localStorage.setItem('tn-lite', lite.checked ? '1' : '0'); } catch {} });
     const eng = h('select', {}, S.engines.map(e => h('option', { value: e.key }, e.name)));
     eng.value = S.settings.engine;
     eng.addEventListener('change', () => tn.invoke('settings:set', 'engine', eng.value));
@@ -480,6 +512,7 @@ async function sectionBody(t) {
       h('div', { class: 'field' }, h('label', {}, 'Apps open as'), dev),
       h('label', { class: 'row' }, toggle, 'Erase everything when I close Tabnest'),
       h('label', { class: 'row' }, gpu, 'Use graphics acceleration (turn off if the window is blank, restart needed)'),
+      h('label', { class: 'row' }, lite, 'Reduce animations (smoother on older computers)'),
       h('p', { class: 'hint' }, 'Apps open inside Tabnest, under the user agent of the account you pick. Auto uses that user agent exactly: a phone user agent gives the phone layout, a computer user agent gives the full computer page. New tabs open in their own small window.'));
   }
   if (t === 'security') {
@@ -498,6 +531,10 @@ async function sectionBody(t) {
       check('httpsOnly', 'Always use secure (https) connections'),
       check('blockTrackers', `Block common ads and trackers (${S.blocked || 0} blocked this session)`),
       check('secureDns', 'Encrypted DNS (hides site lookups from your network)'),
+      check('webrtcProtect', 'Hide my real IP from WebRTC (stops IP leaks)'),
+      check('strictReferrer', 'Tell other sites only the site name, never the page'),
+      check('riskyWarn', 'Warn before downloading risky files (.exe, .bat ...)'),
+      h('p', { class: 'hint' }, 'All of these are switched on automatically. Your saved social media and email logins stay until you remove them yourself.'),
       h('p', { class: 'hint' }, 'Trackers blocking also removes tracking tags from links and asks sites not to track you. No browser can make you impossible to track.'),
       h('p', { class: 'hint' }, 'Camera, microphone, location and notification requests from websites are refused.'),
       h('div', { class: 'sep' }), h('b', {}, 'App lock'),
@@ -530,9 +567,16 @@ async function sectionBody(t) {
     return h('div', { class: 'stack' },
       h('div', {}, `Installed version: ${niceVersion()}`), status,
       h('div', { class: 'row' },
-        h('button', { class: 'btn primary', onclick: () => tn.invoke('update:check') }, 'Check for updates'),
+        h('button', { class: 'btn primary', onclick: async e => {
+          const b = e.currentTarget; b.disabled = true; b.textContent = 'Updating...';
+          const r = await tn.invoke('update:all').catch(() => null); b.disabled = false; b.textContent = 'Update everything';
+          toast(r ? `Apps checked. ${r.devices} cloud device${r.devices === 1 ? '' : 's'} moved to the newest browser${r.online ? '' : ' (no internet, saved versions used)'}` : 'Update failed');
+        } }, 'Update everything'),
+        h('button', { class: 'btn', onclick: () => tn.invoke('update:check') }, 'Check for updates'),
         u.state === 'ready' ? h('button', { class: 'btn', onclick: () => tn.invoke('update:install') }, 'Restart to update') : null,
         h('button', { class: 'btn', onclick: () => tn.invoke('update:open') }, 'Open GitHub releases')),
+      h('p', { class: 'hint' }, `Browser and system versions for cloud devices (Chrome, Edge, Firefox, iOS, Android): checked every hour and when the internet returns. Last check ${timeAgo((S.cloudUpd || {}).at)}.`),
+      h('button', { class: 'btn', onclick: () => updateLogModal() }, 'Online update log'),
       h('p', { class: 'hint' }, u.auto
         ? 'Updates download in the background. When one is ready you get a notification and a button here to restart. It also installs by itself the next time you close Tabnest.'
         : 'This copy cannot update itself (portable build). When a new version exists you get a notification, then download it from GitHub.'));
@@ -565,22 +609,117 @@ async function sectionBody(t) {
         show2('extensions');
       } }, 'Add extension folder'));
   }
+  const lang = (() => { try { return localStorage.getItem('tn-lang') === 'bn' ? 'bn' : 'en'; } catch { return 'en'; } })();
+  const T = {
+    en: [['What Tabnest is', 'Tabnest is a multi-account browser. Every account has its own login, user agent, VPN or proxy, so accounts never mix.'],
+      ['Accounts', 'Press New to add an account. Click an account on the left to browse with it. Each one keeps its own logins.'],
+      ['Social accounts', 'Open Social accounts, choose a site, give it a name and press Link. Log in once on the real site. Use in Play picks that account for videos.'],
+      ['Play accounts', 'Play Video has its own accounts. Press New / manage to create them. They do not show in your Accounts list. Your social media and email logins stay in the app until you remove them, and Login copies one into a Play account.'],
+      ['Play Video', 'Open Play Video, set up the account, then press Add and paste video links. Choose Tiny, Small, Medium, Large or Full screen at the top. Videos load as you scroll to them.'],
+      ['Control panel', 'The Control panel plays, pauses, mutes, scrolls, likes, follows and shares many videos at once. Auto mode repeats the actions every 5 seconds or more. Up to 500 videos can be listed.'],
+      ['Cloud Devices', 'Make separate virtual phones, tablets and PCs. Each one has its own logins, browser identity and connection, and opens in its own window when you press Start.'],
+      ['Recycle bin', 'Deleted accounts, apps and servers wait in the Recycle bin on the left. Restore them or delete them forever.'],
+      ['Security', 'Secure connections, tracker blocking and encrypted DNS are on by default. Camera, microphone and location requests from sites are always refused. A PIN lock is in Settings > Security.']],
+    bn: [['Tabnest কী', 'Tabnest একটি মাল্টি-অ্যাকাউন্ট ব্রাউজার। প্রতিটি অ্যাকাউন্টের নিজের লগ ইন, ইউজার এজেন্ট, VPN বা প্রক্সি থাকে, তাই অ্যাকাউন্ট কখনো মিশে যায় না।'],
+      ['অ্যাকাউন্ট', 'New চাপলে নতুন অ্যাকাউন্ট যোগ হবে। বাঁ দিকে অ্যাকাউন্টে ক্লিক করলে সেই অ্যাকাউন্ট দিয়ে ব্রাউজ করা যাবে। প্রতিটির লগ ইন আলাদা থাকে।'],
+      ['সোশ্যাল অ্যাকাউন্ট', 'Social accounts খুলে সাইট বেছে নাম দিয়ে Link চাপুন। আসল সাইটে একবার লগ ইন করুন। Use in Play চাপলে ভিডিওর জন্য ওই অ্যাকাউন্ট ব্যবহার হবে।'],
+      ['Play অ্যাকাউন্ট', 'Play Video এর নিজস্ব অ্যাকাউন্ট আছে। New / manage চেপে বানান। এগুলো আপনার Accounts তালিকায় দেখায় না। সোশ্যাল ও ইমেল লগ ইন আপনি নিজে না মুছলে অ্যাপে থেকে যায়, আর Login চাপলে সেটা Play অ্যাকাউন্টে কপি হয়।'],
+      ['ভিডিও প্লে', 'Play Video খুলে অ্যাকাউন্ট সেটআপ করুন, তারপর Add চেপে ভিডিও লিঙ্ক দিন। উপরে Tiny, Small, Medium, Large বা Full screen বেছে নেওয়া যায়। স্ক্রল করলে ভিডিও লোড হয়।'],
+      ['কন্ট্রোল প্যানেল', 'কন্ট্রোল প্যানেল দিয়ে অনেক ভিডিও একসাথে প্লে, পজ, মিউট, স্ক্রল, লাইক, ফলো ও শেয়ার করা যায়। অটো মোডে ৫ সেকেন্ড বা বেশি সময় পরপর কাজ হয়। তালিকায় ৫০০টি পর্যন্ত ভিডিও রাখা যায়।'],
+      ['ক্লাউড ডিভাইস', 'Cloud Devices-এ আলাদা আলাদা ভার্চুয়াল ফোন, ট্যাবলেট বা পিসি বানানো যায়। প্রতিটির নিজের লগ ইন, ব্রাউজার পরিচয় ও কানেকশন থাকে। Start চাপলে সেটি নিজের উইন্ডোতে খোলে।'],
+      ['রিসাইকেল বিন', 'মুছে ফেলা অ্যাকাউন্ট, অ্যাপ ও সার্ভার বাঁ দিকের রিসাইকেল বিনে থাকে। সেখান থেকে ফিরিয়ে আনা বা চিরতরে মোছা যায়।'],
+      ['নিরাপত্তা', 'নিরাপদ সংযোগ, ট্র্যাকার ব্লক ও এনক্রিপ্টেড DNS ডিফল্টভাবে চালু থাকে। সাইটের ক্যামেরা, মাইক ও লোকেশনের অনুরোধ সবসময় বাতিল হয়। PIN লক Settings > Security তে আছে।']]
+  };
+  const set = l => { try { localStorage.setItem('tn-lang', l); } catch {} show2('about'); };
   return h('div', { class: 'stack' },
-    h('p', { style: 'margin:0' }, `Tabnest ${niceVersion()}`),
-    h('p', { class: 'hint' }, 'Security: the app UI runs sandboxed with no Node access, only a fixed list of messages can reach the main process, websites cannot open non-web addresses, every account has its own isolated storage, and proxy passwords are stored encrypted by your operating system.'));
+    h('div', { class: 'row' }, h('b', { class: 'grow' }, `Tabnest ${niceVersion()}`),
+      h('div', { class: 'seg' }, h('button', { class: lang === 'en' ? 'on' : '', onclick: () => set('en') }, 'English'), h('button', { class: lang === 'bn' ? 'on' : '', onclick: () => set('bn') }, 'বাংলা'))),
+    ...T[lang].map(([a, b]) => h('div', { class: 'field' }, h('b', {}, a), h('p', { class: 'hint', style: 'margin:2px 0 0' }, b))));
 }
-function show2(t) { closeModal(); settingsModal(t); }
+function show2(t) { closeModal(); if (t === 'linked') return socialModal(); if (t === 'bin') return binModal(); settingsModal(t); }
+// Social accounts and the Recycle bin have their own windows now: they do not open Settings.
+// Log in once (Social accounts or Email login), then use that login in any account with one press.
+async function quickLogin(dstId, hint) {
+  const dst = S.profiles.find(p => p.id === dstId);
+  if (!dst) return toast('Add an account first');
+  const [links, emails] = await Promise.all([tn.invoke('link:list').catch(() => []), tn.invoke('email:list').catch(() => [])]);
+  const use = async (fn, label) => { const res = await fn(); if (res === 'ok') { closeModal(); toast(`${label} is now logged in on \"${dst.name}\". The pages reload`); } else toast(res === 'none' ? 'That account is not logged in yet. Log in to it first' : 'Could not use this login'); };
+  const rows = [
+    ...links.filter(x => x.id !== dstId).sort((a, b) => (hint && b.type === hint) - (hint && a.type === hint)).map(x => h('div', { class: 'server' },
+      h('div', { class: 'grow' }, h('b', {}, x.name), h('div', { class: 'hint' }, `${platLabel(x.type)} | ${x.signedIn ? 'Logged in' : 'Not logged in'}`)),
+      h('button', { class: 'btn primary', onclick: () => use(() => tn.invoke('link:apply', x.id, dstId), x.name) }, 'Use here'))),
+    ...emails.filter(x => x.hasProfile && x.profileId !== dstId).map(x => h('div', { class: 'server' },
+      h('div', { class: 'grow' }, h('b', {}, x.email), h('div', { class: 'hint' }, `Google | ${x.signedIn ? 'Logged in' : 'Not logged in'}`)),
+      h('button', { class: 'btn primary', onclick: () => use(() => tn.invoke('email:apply', x.id, dstId), x.email) }, 'Use here')))];
+  openModal(`Log in on "${dst.name}"`, h('div', { class: 'stack' },
+    h('p', { class: 'hint' }, 'Pick a saved login. It is copied into this account, like being logged in on the same device. Nothing is typed again.'),
+    ...(rows.length ? rows : [h('p', { class: 'hint' }, 'No saved login yet. Add one in Social accounts or Email login first.')]),
+    h('button', { class: 'btn', onclick: () => { closeModal(); socialModal(); } }, ic('users', 15), 'Social accounts')), true);
+}
+function pickProfileFor(x) {
+  const others = S.profiles.filter(p => p.id !== x.id && p.kind !== 'linked' && p.kind !== 'email');
+  openModal(`Use "${x.name}" login on...`, h('div', { class: 'stack' },
+    ...(others.length ? others.map(p => h('div', { class: 'server' }, h('div', { class: 'grow' }, h('b', {}, p.name), h('div', { class: 'hint' }, platLabel(p.type))),
+      h('button', { class: 'btn primary', onclick: async () => { const res = await tn.invoke('link:apply', x.id, p.id); closeModal(); toast(res === 'ok' ? `Logged in on "${p.name}"` : 'Log in to this account first'); } }, 'Log in here')))
+      : [h('p', { class: 'hint' }, 'No other account yet.')])), true);
+}
+/* ---------- Saved links: every Copy link / Share + copy link is kept here until you clear it ---------- */
+let linksOpen = false;
+async function linksModal() {
+  const box = h('div', { class: 'linkbox' }), count = h('b', {}, ''), find = h('input', { class: 'text', placeholder: 'Search the saved links', spellcheck: 'false' });
+  let all = [];
+  const draw = () => {
+    const f = find.value.trim().toLowerCase(), list = f ? all.filter(u => u.toLowerCase().includes(f)) : all;
+    count.textContent = `${all.length} saved link${all.length === 1 ? '' : 's'}${f ? ` (${list.length} shown)` : ''}`;
+    box.replaceChildren(...(list.length ? list.slice(0, 600).map((u, i) => h('div', { class: 'linkrow' }, h('span', { class: 'num' }, String(i + 1)), h('a', { href: '#', title: u, onclick: e => { e.preventDefault(); closeModal(); tn.invoke('tab:new', u); } }, u),
+      h('button', { class: 'icon sm', title: 'Delete this link', onclick: async () => { await tn.invoke('links:del', u); all = all.filter(x => x !== u); draw(); } }, ic('trash', 14))))
+      : [h('p', { class: 'hint', style: 'padding:14px' }, all.length ? 'No link matches.' : 'Nothing saved yet. Links collected by Copy link and Share + copy link in the control panel appear here and stay until you clear them.')]));
+  };
+  const load = async () => { all = await tn.invoke('links:list') || []; draw(); };
+  find.addEventListener('input', draw);
+  linksOpen = load;
+  onModalClose = () => { linksOpen = false; };
+  openModal('Saved links', h('div', { class: 'stack' },
+    h('div', { class: 'row' }, count, h('span', { class: 'grow' }),
+      h('button', { class: 'btn', onclick: async () => { await tn.invoke('links:copy'); toast('All links copied'); } }, ic('external', 14), 'Copy all'),
+      h('button', { class: 'btn', onclick: async () => { if (await tn.invoke('links:save')) toast('Saved'); } }, 'Save .txt'),
+      h('button', { class: 'btn danger', onclick: async () => { if (all.length && await ask('Clear all saved links?', 'Clear', true)) { await tn.invoke('links:clear'); all = []; draw(); toast('Links cleared'); } } }, ic('trash', 14), 'Clear')),
+    find, box, h('p', { class: 'hint' }, 'Links are saved on this computer without repeats, even after you close Tabnest or remove the videos. Only you clear them.')), true);
+  await load();
+}
+function socialModal() { const body = h('div'); openModal('Social accounts', body, true); sectionBody('linked').then(n => body.replaceChildren(n)); }
+function binModal() { const body = h('div'); openModal('Recycle bin', body, true); sectionBody('bin').then(n => body.replaceChildren(n)); }
 
 /* ---------- Play ---------- */
+const PP = () => S.profiles.filter(p => p.kind === 'play');
+// Accounts made here are only for Play Video. Saved social media and email logins stay in the whole app and can be used in them.
+function playAccountModal() {
+  const name = h('input', { class: 'text', placeholder: 'Play account name', maxlength: '24', autocomplete: 'off' });
+  const site = h('select', {}, [['tiktok', 'TikTok'], ['youtube', 'YouTube'], ['facebook', 'Facebook'], ['instagram', 'Instagram'], ['other', 'Other']].map(([k, l]) => h('option', { value: k }, l)));
+  const add = async () => {
+    const r = await tn.invoke('play:account', name.value, site.value);
+    if (!r || !r.id) return name.focus();
+    ui.playAcc = r.id; ui.wizKey = ''; closeModal(); renderPlay(); toast('Play account created. Use Login to use a saved social login in it');
+  };
+  name.addEventListener('keydown', e => { if (e.key === 'Enter') add(); });
+  const list = PP().map(p => h('div', { class: 'server' }, h('div', { class: 'grow' }, h('b', {}, p.name), h('div', { class: 'hint' }, platLabel(p.type))),
+    h('button', { class: 'btn', onclick: () => { ui.playAcc = p.id; ui.wizKey = ''; closeModal(); renderPlay(); } }, 'Use'),
+    h('button', { class: 'btn danger', onclick: async () => { if (S.play.profileId === p.id && S.play.tiles.length) return toast('Clear the videos first'); await tn.invoke('profile:delete', p.id); closeModal(); playAccountModal(); } }, 'Delete')));
+  openModal('Play accounts', h('div', { class: 'stack' },
+    h('p', { class: 'hint' }, 'These accounts are only for Play Video and do not show in your Accounts list. Your social media and email logins stay saved in the app until you remove them yourself.'),
+    ...list, list.length ? h('div', { class: 'sep' }) : null,
+    h('div', { class: 'field' }, h('label', {}, 'New Play account'), name), h('div', { class: 'field' }, h('label', {}, 'Site'), site),
+    h('button', { class: 'btn primary', onclick: add }, ic('plus', 15), 'Create Play account')), true);
+}
 function playTargets() {
   const all = S.play.tiles.map(t => t.id);
   return ui.target === 'all' ? all : all.filter(id => ui.selected.has(id));
 }
 function addVideosModal() {
-  if (!S.profiles.length) { toast('Add an account first'); return profileModal(); }
+  if (!PP().length) { toast('Create a Play account first'); return playAccountModal(); }
   const left = S.play.max - S.play.tiles.length;
   if (left <= 0) return toast(`The list is full (${S.play.max})`);
-  const acc = ui.playAcc || S.activeProfileId || S.profiles[0].id;
+  const acc = ui.playAcc || PP()[0].id;
   const ta = h('textarea', { class: 'text', placeholder: 'Paste video links, one per line', spellcheck: 'false' });
   const go = async () => {
     const urls = ta.value.split(/\s*\n\s*/).map(s => s.trim()).filter(Boolean);
@@ -591,15 +730,17 @@ function addVideosModal() {
     closeModal(); toast(`${r.added} added${r.skipped ? `, ${r.skipped} repeated link skipped` : ''}${r.full ? ' (list full)' : ''}`);
   };
   openModal('Add videos', h('div', { class: 'stack' },
-    h('p', { class: 'hint' }, `Account: ${(S.profiles.find(p => p.id === acc) || {}).name}. You can add ${left} more. Videos load as you scroll to them.`),
-    ta, h('button', { class: 'btn primary', onclick: go }, 'Add')));
+    h('p', { class: 'hint' }, `Account: ${(PP().find(p => p.id === acc) || {}).name}. You can add ${left} more. Videos load as you scroll to them.`),
+    ta, h('button', { class: 'btn primary', onclick: go }, 'Add'),
+    h('div', { class: 'sep' }), h('p', { class: 'hint' }, 'Or open an app or site to pick videos from:'),
+    h('div', { class: 'feeds' }, FEED_BTN.map(([k, label]) => h('button', { class: 'feedbtn', title: `Open ${label}`, 'aria-label': `Open ${label}`, onclick: () => { closeModal(); feedPicker(k, label); } }, BR ? BR.brandIcon(k, 34) : label)))));
   setTimeout(() => ta.focus(), 40);
 }
 
 /* ---------- Play: Setup first, then Add video ---------- */
 // The connection and identity of the account the videos run under: user agent, language, VPN, proxy and MAC address.
 function setupForm(pid, label, done) {
-  const p = S.profiles.find(x => x.id === pid);
+  const p = PP().find(x => x.id === pid);
   if (!p) return h('p', { class: 'hint' }, 'Account not found.');
   const ua = uaField(p.ua), lang = langField(p.lang), px = proxyField(p.proxy, p.id), vpn = serverSelect(p.vpnId);
   const save = async () => {
@@ -621,15 +762,15 @@ const wizSteps = step => h('div', { class: 'steps' },
   h('span', { class: 'st' + (step === 'add' ? ' on' : '') }, h('b', {}, '2'), 'Add video'));
 function buildWizard() {
   const step = ui.playStep === 'add' ? 'add' : 'setup', wrap = h('div', { class: 'wiz' }, wizSteps(step));
-  if (!S.profiles.length) {
-    wrap.append(h('div', { class: 'bigicon' }, ic('grid', 34)), h('h2', {}, 'Play Video'), h('p', { class: 'hint' }, 'Add an account first. The videos run under its logins, user agent and connection.'),
-      h('button', { class: 'btn primary big', onclick: () => profileModal() }, 'New account'));
+  if (!PP().length) {
+    wrap.append(h('div', { class: 'bigicon' }, ic('grid', 34)), h('h2', {}, 'Play Video'), h('p', { class: 'hint' }, 'Create a Play account first. It is only for Play Video, so it does not show in your Accounts. The videos run under its logins, user agent and connection.'),
+      h('button', { class: 'btn primary big', onclick: () => playAccountModal() }, 'New Play account'));
     return wrap;
   }
-  const acc = h('select', {}, S.profiles.map(p => h('option', { value: p.id }, `${p.name} (${platLabel(p.type)})`)));
+  const acc = h('select', {}, PP().map(p => h('option', { value: p.id }, `${p.name} (${platLabel(p.type)})`)));
   acc.value = ui.playAcc;
   acc.onchange = () => { ui.playAcc = acc.value; ui.wizKey = ''; renderPlay(); };
-  const accField = h('div', { class: 'field' }, h('label', {}, 'Account'), acc);
+  const accField = h('div', { class: 'field' }, h('label', {}, 'Play account'), h('div', { class: 'row' }, h('div', { class: 'grow' }, acc), h('button', { class: 'btn', onclick: playAccountModal }, ic('plus', 14), 'New / manage')));
   if (step === 'setup') {
     wrap.append(h('h2', {}, 'Setup'),
       h('p', { class: 'hint' }, 'Set up how the videos open: user agent, language, VPN or proxy, and MAC address. The size of the videos stays as it is on a big screen. Press Next when it is ready, then add the video links.'),
@@ -638,7 +779,7 @@ function buildWizard() {
     wrap.querySelector('.btn.primary.big').append(ic('chevR', 16));
     return wrap;
   }
-  const p = S.profiles.find(x => x.id === ui.playAcc), sum = ui.playSummary;
+  const p = PP().find(x => x.id === ui.playAcc), sum = ui.playSummary;
   const ta = h('textarea', { class: 'text', placeholder: 'Paste video links here, one per line', spellcheck: 'false' });
   const go = async () => {
     const urls = ta.value.split(/\s*\n\s*/).map(x => x.trim()).filter(Boolean);
@@ -664,7 +805,7 @@ function buildWizard() {
 }
 // Built once and left alone, so nothing a person is typing is lost when the screen refreshes.
 function renderWizard(stage) {
-  const key = `${ui.playStep}|${ui.playAcc}|${S.profiles.length}`;
+  const key = `${ui.playStep}|${ui.playAcc}|${PP().length}`;
   if (!ui.wiz || ui.wizKey !== key || ui.lastMode !== 'play' || stage.firstChild !== ui.wiz) {
     ui.wizKey = key; ui.wiz = buildWizard();
     stage.className = 'stage wizmode'; stage.style.gridTemplateColumns = ''; stage.style.gridAutoRows = '';
@@ -673,9 +814,18 @@ function renderWizard(stage) {
 }
 const FEEDS = { tiktok: 'https://www.tiktok.com/foryou', youtube: 'https://www.youtube.com/shorts', facebook: 'https://www.facebook.com/reel/', instagram: 'https://www.instagram.com/reels/' };
 const SIZES = { xs: 170, s: 210, m: 270, l: 360 };
+// Icon pressed: open the feed, or first pick one of the saved logins of that site.
+async function feedPicker(key, label) {
+  const acc = ui.playAcc || (PP()[0] && PP()[0].id);
+  const links = (await tn.invoke('link:list').catch(() => [])).filter(x => (x.type === key || (key === 'youtube' && x.type === 'google')) && x.id !== acc);
+  if (!links.length) return openFeed(key);
+  openModal(`${label}`, h('div', { class: 'stack' }, h('p', { class: 'hint' }, 'Log in with a saved account, or open it as it is.'),
+    ...links.map(x => h('button', { class: 'btn', onclick: async () => { const res = await tn.invoke('link:apply', x.id, acc); closeModal(); if (res !== 'ok') toast('That account is not logged in yet'); openFeed(key); } }, `${x.name}${x.signedIn ? '' : ' (not logged in)'}`)),
+    h('button', { class: 'btn primary', onclick: () => { closeModal(); openFeed(key); } }, 'Open without changing login')));
+}
 async function openFeed(key) {
-  if (!S.profiles.length) { toast('Add an account first'); return profileModal(); }
-  const r = await tn.invoke('play:add', ui.playAcc || S.activeProfileId || S.profiles[0].id, [FEEDS[key]], true);
+  if (!PP().length) { toast('Create a Play account first'); return playAccountModal(); }
+  const r = await tn.invoke('play:add', ui.playAcc || PP()[0].id, [FEEDS[key]], true);
   if (r.error === 'mismatch') toast('Clear the current videos before using another account');
 }
 let rectRaf = 0;
@@ -726,11 +876,11 @@ function renderPlay() {
   ui.selected = new Set([...ui.selected].filter(id => tiles.some(t => t.id === id)));
   // account choice is fixed while videos are running
   const accSel = $('#playAcc');
-  if (!ui.playAcc || !S.profiles.some(p => p.id === ui.playAcc)) ui.playAcc = P.profileId || S.activeProfileId || (S.profiles[0] && S.profiles[0].id) || null;
+  if (!ui.playAcc || !PP().some(p => p.id === ui.playAcc)) ui.playAcc = P.profileId || (PP()[0] && PP()[0].id) || null;
   if (P.profileId) ui.playAcc = P.profileId;
   // rebuilt only when the accounts change, so an open list does not close by itself
-  const accSig = JSON.stringify(S.profiles.map(p => [p.id, p.name, p.type]));
-  if (accSel.dataset.sig !== accSig) { accSel.dataset.sig = accSig; accSel.replaceChildren(...S.profiles.map(p => h('option', { value: p.id }, `${p.name} (${platLabel(p.type)})`))); }
+  const accSig = JSON.stringify(PP().map(p => [p.id, p.name, p.type]));
+  if (accSel.dataset.sig !== accSig) { accSel.dataset.sig = accSig; accSel.replaceChildren(...PP().map(p => h('option', { value: p.id }, `${p.name} (${platLabel(p.type)})`))); }
   if (ui.playAcc) accSel.value = ui.playAcc;
   $('#playMobile').checked = P.mobile;
   for (const b of $('#playTarget').children) b.classList.toggle('on', b.dataset.t === ui.target);
@@ -741,7 +891,7 @@ function renderPlay() {
   const keep = stage.scrollTop;
   $('#playSelAll').disabled = !tiles.length;
   $('#playbar').classList.toggle('hidden', !tiles.length); // before the first video the Setup / Add video steps are shown instead
-  const pr = S.profiles.find(p => p.id === ui.playAcc);
+  const pr = PP().find(p => p.id === ui.playAcc);
   if (pr && ![barUA.br, barUA.os].includes(document.activeElement)) {
     barUA.str.value = pr.ua || ''; // the Update button works on what the account really uses
     if (barUA.last !== (pr.ua || '')) { barUA.last = pr.ua || ''; barUA.sync(pr.ua); barUA.br.title = barUA.os.title = pr.ua || 'Default computer browser'; }
@@ -752,14 +902,16 @@ function renderPlay() {
   if (!tiles.length) return renderWizard(stage);
   const height = stage.clientHeight - 24;
   let width = SIZES[ui.size] || SIZES.m, cols = 0;
-  if (ui.size === 'fit' || !SIZES[ui.size]) { // every video the same size, filling the width with no gap on the side
+  const fullSize = ui.size === 'full';
+  if (fullSize) { width = Math.max(200, stage.clientWidth - 24); cols = 1; }
+  else if (ui.size === 'fit' || !SIZES[ui.size]) { // every video the same size, filling the width with no gap on the side
     const avail = Math.max(200, stage.clientWidth - 24);
     cols = Math.max(1, Math.min(tiles.length, Math.round(avail / (SIZES.m + 8))));
     width = Math.floor((avail - (cols - 1) * 8) / cols);
   }
   stage.className = 'stage sz-' + ui.size + (ui.big ? ' one' : '');
   stage.style.gridTemplateColumns = ui.big ? (P.mobile ? 'minmax(0,520px)' : 'minmax(0,1fr)') : (cols ? `repeat(${cols},${width}px)` : `repeat(auto-fill,${width}px)`);
-  stage.style.gridAutoRows = `${Math.max(160, ui.big ? height : Math.min(height, Math.round(width * 1.6) + 30))}px`;
+  stage.style.gridAutoRows = `${Math.max(160, ui.big || fullSize ? height : Math.min(height, Math.round(width * 1.6) + 30))}px`;
   stage.replaceChildren(...tiles.map((t, i) => {
     const sel = ui.selected.has(t.id);
     let host = t.url; try { host = new URL(t.url).hostname.replace(/^www\./, ''); } catch {}
@@ -785,9 +937,11 @@ function renderPlay() {
 /* ---------- main render ---------- */
 function renderSide() {
   const p = active();
-  document.documentElement.style.setProperty('--accent', p ? p.color : COLORS[0]);
+  const accent = p ? p.color : COLORS[0];
+  document.documentElement.style.setProperty('--accent', accent);
+  document.documentElement.style.setProperty('--on-accent', onColor(accent));
   $('#version').textContent = 'v' + niceVersion();
-  $('#profiles').replaceChildren(...S.profiles.map(pr => h('div', { class: 'pwrap' + (pr.id === S.activeProfileId && S.mode === 'browse' ? ' active' : ''), style: `--pc:${pr.color}` },
+  $('#profiles').replaceChildren(...S.profiles.filter(pr => !pr.kind).map(pr => h('div', { class: 'pwrap' + (pr.id === S.activeProfileId && S.mode === 'browse' ? ' active' : ''), style: `--pc:${pr.color}` },
     h('button', { class: 'pmain', title: pr.name, onclick: () => tn.invoke('profile:select', pr.id) },
       h('span', { class: 'avatar', style: `background:${pr.color}` }, pr.name.trim().charAt(0).toUpperCase() || '?'),
       h('span', { class: 'ptext' }, h('span', { class: 'pname' }, pr.name), h('span', { class: 'psub' }, platLabel(pr.type))),
@@ -801,10 +955,10 @@ function renderSide() {
     } }, ic('update', 15)),
     h('button', { class: 'more', title: 'Delete account', onclick: async () => { if (await ask(`Delete "${pr.name}"? It goes to the recycle bin.`, 'Delete', true)) await tn.invoke('profile:delete', pr.id); } }, ic('trash', 15)),
     h('button', { class: 'more', title: 'Account settings', onclick: () => profileModal(pr) }, ic('gear', 15)))));
-  for (const [id, mname, icon, label] of [['#navNew', null, 'plus', 'New'], ['#navPlay', 'play', 'play', 'Play Video'], ['#navApp', 'app', 'phone', 'Apps'], ['#navWeb', 'web', 'globe', 'Web'], ['#navVpn', 'vpn', 'shield', 'VPN']]) {
+  for (const [id, mname, icon, label] of [['#navNew', null, 'plus', 'New'], ['#navPlay', 'play', 'play', 'Play Video'], ['#navApp', 'app', 'phone', 'Apps'], ['#navWeb', 'web', 'globe', 'Web'], ['#navVpn', 'vpn', 'shield', 'VPN'], ['#navCloud', 'cloud', 'cloud', 'Cloud Devices']]) {
     const nav = $(id);
     nav.classList.toggle('active', !!mname && S.mode === mname);
-    nav.replaceChildren(ic(icon, 18), h('span', {}, label));
+    nav.replaceChildren(navIcon(icon), h('span', {}, label));
   }
   $('#navVpn').classList.toggle('on', !!S.vpn.active);
   $('#lockBtn').classList.toggle('hidden', !S.hasPin);
@@ -826,7 +980,16 @@ function renderBrowse() {
     t.external ? ic(t.app ? 'grid' : 'external', 13) : null,
     t.external ? h('button', { class: 'x', title: 'Close tab', onclick: e => { e.stopPropagation(); tn.invoke('tab:close', t.id); } }, ic('close', 13)) : null)),
     ...(p ? [h('button', { class: 'plus', title: 'New tab in its own window (Ctrl+T)', onclick: () => tn.invoke('tab:new') }, ic('plus'))] : []));
+  const cur0 = curTab(), loadingN = S.tabs.filter(t => t.loading).length, links = p && p.startUrl ? p.startUrl.split('\n').length : 0;
+  let host0 = ''; try { host0 = cur0 ? new URL(cur0.url).hostname : ''; } catch {}
+  $('#tabInfo').replaceChildren(
+    ...(p ? [h('span', { class: 'chipi' }, h('span', { class: 'dot', style: `background:${p.color}` }), h('b', {}, p.name)),
+      h('span', { class: 'chipi' }, h('b', {}, String(S.tabs.length)), S.tabs.length === 1 ? 'tab open' : 'tabs open'),
+      ...(loadingN ? [h('span', { class: 'chipi' }, h('b', {}, String(loadingN)), 'loading')] : []),
+      ...(host0 ? [h('span', { class: 'chipi' }, 'Now: ', h('b', {}, host0))] : []),
+      h('span', { class: 'chipi', title: 'Links that open by themselves when you press +' }, h('b', {}, String(links)), links === 1 ? 'start link' : 'start links')] : [h('span', {}, 'No account yet')]));
   const cur = curTab();
+  $('#loadbar').classList.toggle('on', !!(cur && cur.loading));
   $('#back').disabled = !cur || !cur.canBack;
   $('#forward').disabled = !cur || !cur.canForward;
   $('#reload').disabled = !cur;
@@ -864,13 +1027,16 @@ function renderLock() {
 function render() {
   renderLock();
   renderSide();
+  if (ui.lastMode && ui.lastMode !== S.mode) pageEnter();
   const playing = S.mode === 'play';
   $('#browse').classList.toggle('hidden', S.mode !== 'browse');
   $('#play').classList.toggle('hidden', !playing);
   $('#app').classList.toggle('hidden', S.mode !== 'app');
   $('#web').classList.toggle('hidden', S.mode !== 'web');
   $('#vpn').classList.toggle('hidden', S.mode !== 'vpn');
+  $('#cloud').classList.toggle('hidden', S.mode !== 'cloud');
   if (S.mode === 'vpn') updateVpn();
+  if (S.mode === 'cloud') updateCloud();
   renderBrowse();
   if (playing) { renderPlay(); sendRects(); }
   if (S.mode === 'app') updateApp();
@@ -935,9 +1101,10 @@ function updateApp() {
     return;
   }
   barSig = '';
-  if (!ui.appAcc || !S.profiles.some(p => p.id === ui.appAcc)) ui.appAcc = S.activeProfileId || (S.profiles[0] && S.profiles[0].id) || null;
-  const accSig = S.profiles.map(p => p.id + p.name).join('|');
-  if (acc.dataset.sig !== accSig) { acc.dataset.sig = accSig; acc.replaceChildren(...S.profiles.map(p => h('option', { value: p.id }, p.name))); }
+  const AP = S.profiles.filter(p => !p.kind);
+  if (!ui.appAcc || !AP.some(p => p.id === ui.appAcc)) ui.appAcc = S.activeProfileId || (AP[0] && AP[0].id) || null;
+  const accSig = AP.map(p => p.id + p.name).join('|');
+  if (acc.dataset.sig !== accSig) { acc.dataset.sig = accSig; acc.replaceChildren(...AP.map(p => h('option', { value: p.id }, p.name))); }
   if (ui.appAcc) acc.value = ui.appAcc;
   for (const b of seg.children) b.classList.toggle('on', b.dataset.v === S.settings.appDevice);
   const prof = S.profiles.find(p => p.id === ui.appAcc), pref = S.settings.appDevice;
@@ -1026,6 +1193,340 @@ function updateVpn() {
     h('button', { class: 'btn' + (v.id === V.active ? '' : ' primary'), onclick: () => tn.invoke('vpn:connect', v.id === V.active ? '' : v.id) }, v.id === V.active ? 'Disconnect' : 'Connect'),
     h('button', { class: 'btn danger', title: 'Remove', onclick: async () => { if (await ask(`Move "${v.name}" to the recycle bin?`, 'Move to bin', true)) tn.invoke('vpn:remove', v.id); } }, ic('trash', 14))))
     : [h('p', { class: 'hint' }, 'No server added yet.')]));
+}
+
+/* ---------- Cloud devices: separate virtual phones, tablets and PCs ---------- */
+// Each device has its own logins, browser identity (user agent), MAC, apps and connection, and opens in its own window shaped like that device.
+const CLOUD_KINDS = [
+  ['android', 'Android phone', '412 x 915', 'phone'], ['iphone', 'iPhone', '390 x 844', 'phone'], ['atab', 'Android tablet', '800 x 1280', 'tablet'], ['ipad', 'iPad', '820 x 1180', 'tablet'],
+  ['windows', 'Windows PC', 'Desktop window', 'monitor'], ['mac', 'Mac / MacBook', 'Desktop window', 'laptop']
+];
+const CLOUD_TABS = [['all', 'All'], ['run', 'Running'], ['android', 'Android'], ['iphone', 'iPhone'], ['atab', 'Android Tab'], ['ipad', 'iPad'], ['windows', 'Windows'], ['mac', 'Mac']];
+const CLOUD_BROWSER_LIST = {
+  android: [['chrome', 'Chrome'], ['chromebeta', 'Chrome Beta'], ['samsung', 'Samsung Internet'], ['edge', 'Edge'], ['firefox', 'Firefox'], ['opera', 'Opera'], ['brave', 'Brave']],
+  iphone: [['safari', 'Safari'], ['chrome', 'Chrome'], ['edge', 'Edge'], ['firefox', 'Firefox']],
+  windows: [['chrome', 'Chrome'], ['chromebeta', 'Chrome Beta'], ['edge', 'Edge'], ['firefox', 'Firefox'], ['opera', 'Opera'], ['brave', 'Brave']],
+  mac: [['safari', 'Safari'], ['chrome', 'Chrome'], ['chromebeta', 'Chrome Beta'], ['edge', 'Edge'], ['firefox', 'Firefox'], ['opera', 'Opera'], ['brave', 'Brave']]
+};
+CLOUD_BROWSER_LIST.atab = CLOUD_BROWSER_LIST.android; CLOUD_BROWSER_LIST.ipad = CLOUD_BROWSER_LIST.iphone;
+const CLOUD_BROWSER_DEF = { android: 'chrome', atab: 'chrome', iphone: 'safari', ipad: 'safari', windows: 'chrome', mac: 'safari' };
+const cloudKind = k => CLOUD_KINDS.find(c => c[0] === k) || CLOUD_KINDS[0];
+const CD = () => S.profiles.filter(p => p.kind === 'cloud');
+const cloudRunning = p => (S.counts[p.id] || 0) > 0;
+const gbText = n => n >= 1024 ? `${n / 1024} TB` : `${n} GB`;
+function cloudNet(p) {
+  if (p.proxy) return 'Own proxy';
+  const v = S.vpn.servers.find(x => x.id === p.vpnId);
+  return v ? `VPN: ${v.name}` : S.vpn.active ? 'App VPN' : 'Direct';
+}
+let CAT = null; // the model catalog, loaded once
+const loadCatalog = () => CAT ? Promise.resolve(CAT) : tn.invoke('cloud:catalog').then(r => (CAT = r));
+let CATIDX = null, catLoading = false;
+const catIndex = () => CATIDX || (CAT ? (CATIDX = new Map(CAT.list.map(m => [m.id, m]))) : null);
+const PV = window.TNPreview || null; // drawn pictures of the models (devpreview.js)
+// Search text of a model: brand, name, model numbers (SM-S938B, iPhone17,2, A3084 ...), chip, year. Spaces, dashes and commas are ignored.
+const normQ = s => String(s || '').toLowerCase().replace(/[^a-z0-9+]/g, '');
+const modelHay = m => m._hay || (m._hay = normQ([m.brand, m.name, m.code, m.uaModel, m.alt, m.chip, m.year, m.region, m.os].join(' ')));
+function modelScore(m, tokens) {
+  const hay = modelHay(m);
+  for (const t of tokens) if (!hay.includes(t)) return -1;
+  const nm = normQ(m.name), codes = [m.code, m.uaModel].concat(String(m.alt || '').split(' ')).map(normQ).filter(Boolean);
+  let sc = 0;
+  for (const t of tokens) { if (codes.includes(t)) sc += 50; else if (codes.some(c => c.startsWith(t))) sc += 20; if (nm === t) sc += 40; else if (nm.startsWith(t)) sc += 10; }
+  return sc + (m.year || 0) / 10000;
+}
+// RAM + storage versions of a model (the same rule the main process uses)
+function modelConfigs(m) {
+  const min = r => r <= 2 ? 8 : r <= 4 ? 32 : r <= 6 ? 64 : 128, out = [];
+  for (const r of m.ram) for (const s of m.st) if (m.kind === 'iphone' || m.kind === 'ipad' || m.ram.length === 1 || s >= (r > 8 ? 256 : min(r))) out.push({ ram: r, st: s });
+  return out.length ? out : [{ ram: m.ram[0] || 4, st: m.st[0] || 64 }];
+}
+const timeAgo = t => { if (!t) return 'not yet'; const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
+let cloudBuilt = null, cloudSig = '';
+function updateCloud() {
+  if (!cloudBuilt) {
+    const upd = h('div', { class: 'cloudupd' }), stats = h('div', { class: 'cloudstats' }), grid = h('div', { class: 'devgrid' });
+    const q = h('input', { class: 'text', placeholder: 'Search devices', spellcheck: 'false', style: 'max-width:240px' });
+    q.addEventListener('input', () => { ui.cloudQ = q.value; cloudSig = ''; updateCloud(); });
+    const seg = h('div', { class: 'seg cloudtabs' }, CLOUD_TABS.map(([v, l]) => h('button', { 'data-v': v, onclick: () => { ui.cloudF = v; cloudSig = ''; updateCloud(); } }, l)));
+    const bar = h('div', { class: 'devfilter' }, seg, q);
+    $('#cloud').replaceChildren(h('div', { class: 'page' },
+      h('div', { class: 'pagehead' }, h('div', { class: 'bigicon sm' }, ic('cloud', 26)),
+        h('div', { class: 'grow' }, h('h2', {}, 'Cloud Devices'), h('p', { class: 'hint' }, 'Phones, tablets and PCs of any brand and model. Each one keeps its own logins, browser, MAC, apps and connection, and opens in its own window.')),
+        h('div', { class: 'row', style: 'flex-wrap:wrap;justify-content:flex-end' },
+          h('button', { class: 'btn', title: 'Add one ready-made device of every kind', onclick: addReady }, ic('plus', 15), h('span', {}, 'Ready-made')),
+          h('button', { class: 'btn', title: 'Arrange all running device windows in a grid on the screen', onclick: async () => { const n = await tn.invoke('cloud:tile'); toast(n ? `${n} window${n === 1 ? '' : 's'} arranged` : 'No device is running'); } }, ic('grid', 15), h('span', {}, 'Tile windows')),
+          h('button', { class: 'btn', title: 'Give every device a freshly generated user agent', onclick: async () => { if (!(await ask('Give every device a new, different user agent? Logins stay. Running devices switch on their next page.', 'Renew all'))) return; const n = await tn.invoke('cloud:renewAll', false); cloudSig = ''; toast(`${n} device${n === 1 ? '' : 's'} got a new user agent`); } }, ic('reload', 15), h('span', {}, 'New identities')),
+          h('button', { class: 'btn', title: 'Close every device window', onclick: () => tn.invoke('cloud:stopAll') }, ic('stop', 15), h('span', {}, 'Stop all')),
+          h('button', { class: 'btn primary', onclick: () => cloudModal() }, ic('plus', 15), h('span', {}, 'New device')))),
+      upd, stats, bar, grid));
+    cloudBuilt = { upd, stats, grid, seg };
+  }
+  if (!CAT && !catLoading) { catLoading = true; loadCatalog().then(() => { cloudSig = ''; updateCloud(); }).catch(() => { catLoading = false; }); }
+  const list = CD();
+  const sig = JSON.stringify([!!CAT, ui.cloudF, ui.cloudQ, S.apps.length, S.cloudUpd, S.cloudInfo, ui.cloudNet, list.map(p => [p.id, p.name, p.color, p.ua, p.cloud, p.vpnId, p.proxy && p.proxy.server, p.startUrl, cloudRunning(p)]), S.vpn.servers.map(v => v.id + v.name), S.vpn.active]);
+  if (sig === cloudSig) return;
+  cloudSig = sig;
+  const { upd, stats, grid, seg } = cloudBuilt, running = list.filter(cloudRunning).length, F = ui.cloudF || 'all', Q = (ui.cloudQ || '').trim().toLowerCase();
+  const kindOf = p => (p.cloud && p.cloud.preset) || 'android';
+  const count = v => v === 'all' ? list.length : v === 'run' ? running : list.filter(p => kindOf(p) === v).length;
+  for (const b of seg.children) { b.classList.toggle('on', b.dataset.v === F); b.replaceChildren(CLOUD_TABS.find(t => t[0] === b.dataset.v)[1], h('small', {}, String(count(b.dataset.v)))); }
+  const shown = list.filter(p => (F === 'all' || (F === 'run' && cloudRunning(p)) || kindOf(p) === F) && (!Q || (p.name + ' ' + ((p.cloud && p.cloud.model) || '')).toLowerCase().includes(Q)));
+  const U = S.cloudUpd || {}, I = S.cloudInfo || {};
+  upd.replaceChildren(
+    h('div', { class: 'cu-dot' + (U.at ? '' : ' off') }),
+    h('div', { class: 'grow' }, h('b', {}, 'Auto-update every day'),
+      h('small', {}, `Chrome ${U.chrome || '...'} | Beta ${U.beta || '...'} | Edge ${U.edge || '...'} | Firefox ${U.firefox || '...'} | iOS ${U.ios || '...'} | Android ${U.android || '...'} | checked ${timeAgo(U.at)}${U.at ? (U.online ? '' : ' (offline, retries when the internet is back)') : ''}${U.count ? ` | ${U.count} device${U.count === 1 ? '' : 's'} moved to the newest version` : ''}. Checks every hour by itself. Apps open as the real websites, so they are always the newest version.`)),
+    h('button', { class: 'btn', title: 'Every new version found online and how many devices were updated', onclick: () => updateLogModal() }, 'Update log'),
+    h('button', { class: 'btn', onclick: async e => { const b = e.currentTarget; b.disabled = true; const r = await tn.invoke('cloud:update'); b.disabled = false; toast(r && r.online ? `Updated: Chrome ${r.chrome}, Beta ${r.beta}` : 'No internet: kept the built-in newest versions'); } }, ic('reload', 15), 'Update now'));
+  stats.replaceChildren(
+    h('div', { class: 'cstat' }, h('b', {}, String(list.length)), h('span', {}, list.length === 1 ? 'device' : 'devices')),
+    h('div', { class: 'cstat' }, h('b', { style: running ? 'color:var(--ok)' : '' }, String(running)), h('span', {}, 'running')),
+    I.models ? h('div', { class: 'cstat' }, h('b', {}, I.models.toLocaleString()), h('span', {}, `models | ${I.configs.toLocaleString()} versions`)) : null,
+    I.total ? h('div', { class: 'cstat' }, h('b', {}, String(I.total)), h('span', {}, 'apps in Tab Nest Store')) : null);
+  grid.replaceChildren(...shown.map(p => {
+    const run = cloudRunning(p), C = p.cloud || {}, k = cloudKind(C.preset), tag = (icon, text) => h('span', { class: 'devtag' }, ic(icon, 12), text);
+    const links = p.startUrl ? p.startUrl.split('\n').length : 0;
+    const net = (ui.cloudNet || {})[p.id], nApps = (Array.isArray(C.installed) ? C.installed.length : (S.cloudInfo && S.cloudInfo.defaults) || 0) + (C.apps || []).length;
+    const br = (CLOUD_BROWSER_LIST[C.preset] || []).find(b => b[0] === (C.browser || CLOUD_BROWSER_DEF[C.preset]));
+    return h('div', { class: 'devcard' + (run ? ' run' : ''), style: `--dc:${p.color}`, title: 'Click to configure', onclick: e => { if (!e.target.closest('button')) cloudModal(p); } },
+      h('div', { class: 'devart' }, (() => { const cm = catIndex() && catIndex().get(C.catalogId); return PV && cm ? PV.svg(cm, p.color, { px: 132 }) : h('div', { class: 'devshape ' + k[0] }); })(), h('span', { class: 'devstate' }, h('i'), run ? 'Running' : 'Stopped')),
+      h('div', { class: 'devbody' },
+        h('div', { class: 'devname', title: p.name }, p.name),
+        h('div', { class: 'devmeta', title: p.ua }, `${C.model || k[1]}${br ? ' | ' + br[1] : ''}`),
+        h('div', { class: 'devmeta sub' }, [C.ram ? `${C.ram} GB RAM` : '', C.st ? gbText(C.st) : '', C.mac && C.mac.wifi ? fmtMac(C.mac.wifi) : ''].filter(Boolean).join(' | ')),
+        h('div', { class: 'devtags' }, tag(k[3], C.w ? `${C.w} x ${C.h}` : k[2]), tag('globe', cloudNet(p)), tag('cloud', `${nApps} apps`), links ? tag('link', `${links} start ${links === 1 ? 'link' : 'links'}`) : null),
+        net ? h('div', { class: 'devnet' + (net.error ? ' bad' : '') }, ...(net.error ? [h('span', {}, 'No answer: ' + net.via)] : [flag(net.country), h('b', {}, net.ip), h('span', {}, `${countryName(net.country)} | ${net.via}`)])) : null),
+      h('div', { class: 'devact' },
+        h('button', { class: 'btn primary', onclick: () => cloudStart(p) }, ic(run ? 'external' : 'power', 15), run ? 'Show' : 'Start'),
+        run ? h('button', { class: 'btn', title: 'Stop this device (closes its windows)', onclick: () => tn.invoke('cloud:stop', p.id) }, ic('stop', 15)) : null,
+        h('button', { class: 'btn', title: 'New user agent for this device (made fresh, never reused)', onclick: async () => { const u = await tn.invoke('cloud:renew', p.id, false); cloudSig = ''; toast(u ? 'New user agent: ' + (/Chrome\/([\d.]+)|Version\/([\d.]+)/.exec(u) || ['', ''])[0] : 'Could not renew'); } }, ic('reload', 15)),
+        h('button', { class: 'btn', title: 'Tab Nest Store: install or import apps on this device', onclick: () => appsModal(p) }, ic('cloud', 15)),
+        h('button', { class: 'btn', title: 'Check IP, country and server this device uses', onclick: () => cloudCheck(p) }, ic('globe', 15)),
+        h('button', { class: 'btn', title: 'Log in with a saved social or email account', onclick: () => quickLogin(p.id) }, ic('users', 15)),
+        h('button', { class: 'btn', title: 'Configure this device', onclick: () => cloudModal(p) }, ic('edit', 15)),
+        h('button', { class: 'btn danger', title: 'Move to the recycle bin', onclick: async () => { if (await ask(`Move "${p.name}" to the recycle bin?`, 'Move to bin', true)) await tn.invoke('profile:delete', p.id); } }, ic('trash', 15))));
+  }), h('button', { class: 'devnew', onclick: () => cloudModal() }, h('span', { class: 'plusbox' }, ic('plus', 24)), h('b', {}, 'New cloud device'), h('span', { class: 'hint' }, 'Any phone, tablet or PC model')));
+}
+async function addReady() { const n = await tn.invoke('cloud:ready'); toast(`${n} ready-made devices added`); }
+async function cloudStart(p) {
+  const r = await tn.invoke('cloud:launch', p.id);
+  if (!r) return toast('Could not start this device');
+  if (r.mac && !['', 'same', 'ok'].includes(r.mac)) toast(r.mac === 'ignored' ? 'This PC\'s network driver did not accept the MAC' : 'The PC MAC was not changed');
+  else toast(cloudRunning(p) ? `${p.name} is in front` : `${p.name} opened in its own window`);
+}
+async function cloudCheck(p) {
+  toast('Checking the connection...');
+  ui.cloudNet = ui.cloudNet || {};
+  const r = await tn.invoke('cloud:check', p.id);
+  if (!r) return toast('Could not check');
+  ui.cloudNet[p.id] = r; cloudSig = ''; updateCloud();
+  toast(r.error ? `No answer (${r.via})` : `${r.ip} | ${countryName(r.country)} | ${r.via}`);
+}
+// Tab Nest Store: every app is ready, one click puts it on the device; or import any website as an app
+async function appsModal(p) {
+  let data = await tn.invoke('cloud:apps', p.id), cat = 'All', query = '';
+  if (!data) return toast('Device not found');
+  const list = h('div', { class: 'storelist' }), tabs = h('div', { class: 'mfilter' }), count = h('span', { class: 'hint' });
+  const icon = a => {
+    const bk = BR && (BR.brandOf(a.u)); if (bk) return BR.brandIcon(bk, 34);
+    const t = h('span', { class: 'bicon dotico', style: 'width:34px;height:34px' }, a.n.slice(0, 1).toUpperCase());
+    try { const host = new URL(a.u).hostname, im = new Image(); im.alt = ''; im.decoding = 'async'; im.loading = 'lazy'; im.referrerPolicy = 'no-referrer'; im.onload = () => { if (im.naturalWidth < 16) return; t.textContent = ''; t.style.background = '#fff'; t.style.padding = '4px'; im.style.cssText = 'width:100%;height:100%;object-fit:contain;border-radius:6px'; t.append(im); }; im.src = 'https://www.google.com/s2/favicons?domain=' + encodeURIComponent(host) + '&sz=128'; } catch {}
+    return t;
+  };
+  const set = async (op, a, b) => { await tn.invoke('cloud:appset', p.id, op, a, b); data = await tn.invoke('cloud:apps', p.id); draw(); };
+  const draw = () => {
+    tabs.replaceChildren(...['All', 'Installed', ...data.cats].map(c => h('button', { class: cat === c ? 'on' : '', onclick: () => { cat = c; draw(); } }, c)));
+    const q = query.trim().toLowerCase();
+    const rows = data.store.filter(a => (cat === 'All' || (cat === 'Installed' ? a.i : a.c === cat)) && (!q || a.n.toLowerCase().includes(q)));
+    count.textContent = `${data.store.filter(a => a.i).length} installed | ${data.store.length} in the store`;
+    list.replaceChildren(...rows.map(a => h('div', { class: 'storeitem' }, icon(a), h('div', { class: 'grow' }, h('b', {}, a.n), h('small', {}, a.c)),
+      a.i ? h('button', { class: 'btn', onclick: () => set('uninstall', a.k) }, 'Remove') : h('button', { class: 'btn primary', onclick: () => set('install', a.k) }, 'Install'))));
+    if (!rows.length) list.replaceChildren(h('p', { class: 'hint' }, 'Nothing here. Import an app below.'));
+  };
+  const search = h('input', { class: 'text', placeholder: 'Search the store', spellcheck: 'false' });
+  search.addEventListener('input', () => { query = search.value; draw(); });
+  const iN = h('input', { class: 'text', placeholder: 'App name', maxlength: '30' }), iU = h('input', { class: 'text', placeholder: 'https://link-of-the-app.com', spellcheck: 'false' });
+  const imp = async () => { if (!iN.value.trim() || !iU.value.trim()) return toast('Type a name and a link'); const ok = await tn.invoke('cloud:appset', p.id, 'import', iN.value, iU.value); if (!ok) return toast('The link is not valid'); iN.value = iU.value = ''; data = await tn.invoke('cloud:apps', p.id); cat = 'Imported'; draw(); toast('App imported'); };
+  iU.addEventListener('keydown', e => { if (e.key === 'Enter') imp(); });
+  draw();
+  openModal(`Tab Nest Store | ${p.name}`, h('div', { class: 'stack' },
+    h('div', { class: 'row' }, search, h('button', { class: 'btn', title: 'Put every app of the store on the device', onclick: () => set('installAll') }, 'Install all'), h('button', { class: 'btn', title: 'Back to the ready-made set', onclick: () => set('reset') }, 'Reset')),
+    tabs, count, list,
+    h('div', { class: 'sep' }),
+    h('div', { class: 'field' }, h('label', {}, 'Import an app (any website becomes an app on this device)'), h('div', { class: 'row' }, iN, iU, h('button', { class: 'btn primary', onclick: imp }, ic('plus', 15), 'Import'))),
+    (() => {
+      const box = h('textarea', { class: 'text uabox', rows: '4', placeholder: 'Many at once, one per line:\nMy Shop | https://myshop.com\nhttps://example.com' });
+      const go = h('button', { class: 'btn', onclick: async () => {
+        let ok = 0, bad = 0;
+        for (const line of box.value.split(/\r?\n/).map(x => x.trim()).filter(Boolean)) {
+          const [a, b] = line.includes('|') ? line.split('|').map(x => x.trim()) : [line.replace(/^https?:\/\//, '').replace(/^www\./, '').split(/[/?#]/)[0], line];
+          if (a && b && await tn.invoke('cloud:appset', p.id, 'import', a, /^https?:\/\//i.test(b) ? b : 'https://' + b)) ok++; else bad++;
+        }
+        box.value = ''; data = await tn.invoke('cloud:apps', p.id); draw(); toast(`${ok} imported${bad ? `, ${bad} not valid` : ''}`);
+      } }, ic('plus', 15), 'Import list');
+      return h('details', { class: 'field' }, h('summary', {}, 'Import many apps at once'), box, go);
+    })(),
+    h('p', { class: 'hint' }, 'Apps open as their real websites inside the device. The device home screen also has a Tab Nest Store icon, so you can install apps from inside the phone too.')), true);
+}
+async function cloudModal(p) {
+  const isNew = !p, C = (p && p.cloud) || {};
+  const cat = await loadCatalog();
+  let color = p ? p.color : ['#22d3ee', '#a56bff', '#ff7a90', '#4fd1a5', '#ffb454', '#38bdf8', '#f472b6', '#a3e635'][CD().length % 8];
+  let preset = C.preset || 'android', catId = C.catalogId || '', brand = '', mq = '', cfgI = 0, custom = false;
+  const byId = id => cat.list.find(m => m.id === id) || null;
+  const cur0 = byId(catId);
+  if (cur0) brand = cur0.brand; else if (!isNew) custom = true; // an older device whose model is not in the list keeps its own settings until a model is picked
+  const name = h('input', { class: 'text', placeholder: 'Device name, e.g. Phone 1', maxlength: '24', value: p ? p.name : `${cloudKind(preset)[1]} ${CD().length + 1}` });
+  let nameTouched = !isNew; name.addEventListener('input', () => { nameTouched = true; });
+  const model = h('input', { class: 'text', placeholder: 'Model name (pick below or type your own)', maxlength: '40', value: C.model || '' });
+  const sw = h('div', { class: 'swatches' }), typeTiles = h('div', { class: 'ptiles' });
+  const brandSel = h('select', {}), modelSel = h('select', { class: 'modelsel' }), cfgSel = h('select', {});
+  const mSearch = h('input', { class: 'text', placeholder: 'Model name or model number: Galaxy S25, SM-S938B, iPhone17,2, 23127PN0CG, Pixel 10...', spellcheck: 'false', autocomplete: 'off' });
+  const gal = h('div', { class: 'mgal' }), pvBox = h('div', { class: 'pvbox' });
+  let galN = 36, galKey = '';
+  const specs = h('div', { class: 'specs' });
+  const numIn = (v, min, max, step, ph) => h('input', { class: 'text', type: 'number', min, max, step, placeholder: ph || '', value: v == null || v === '' ? '' : String(v) });
+  const wI = numIn(C.w, 280, 4000, 1, 'Width'), hI = numIn(C.h, 400, 4000, 1, 'Height'), dI = numIn(C.dpr, 1, 5, 0.05, 'Pixel ratio'), coresI = numIn(C.cores, 2, 64, 1, 'CPU cores');
+  const browserSel = h('select', {});
+  const touch = h('input', { type: 'checkbox' }); touch.checked = C.touch !== false;
+  const wifi = h('input', { class: 'text', placeholder: 'Wi-Fi MAC', spellcheck: 'false', maxlength: '17', value: C.mac && C.mac.wifi ? fmtMac(C.mac.wifi) : '' });
+  const bt = h('input', { class: 'text', placeholder: 'Bluetooth MAC', spellcheck: 'false', maxlength: '17', value: C.mac && C.mac.bt ? fmtMac(C.mac.bt) : '' });
+  const macOn = h('input', { type: 'checkbox' }); macOn.checked = C.macApply === true;
+  const adapter = h('select', {});
+  let adapters = [];
+  tn.invoke('mac:list').then(r => { adapters = r.adapters || []; adapter.replaceChildren(h('option', { value: '' }, adapters.length ? 'Choose the PC network adapter...' : (r.supported ? 'No adapter found' : 'PC MAC change works on Windows only')), ...adapters.map(a => h('option', { value: a.guid }, `${a.name}${a.up ? '' : ' (off)'} | ${fmtMac(a.mac)}`))); adapter.value = C.adapter || ''; }).catch(() => {});
+  const rollMac = async (el, both) => { el.value = fmtMac(await tn.invoke('mac:random')); if (both) bt.value = fmtMac(await tn.invoke('mac:random')); };
+  if (!wifi.value) { rollMac(wifi, true); }
+  const modelsOf = () => {
+    if (!mq) return cat.list.filter(m => m.kind === preset && (!brand || m.brand === brand));
+    const tokens = mq.split(/\s+/).map(normQ).filter(Boolean);
+    if (!tokens.length) return cat.list.filter(m => m.kind === preset && (!brand || m.brand === brand));
+    return cat.list.map(m => [m, modelScore(m, tokens)]).filter(x => x[1] >= 0).sort((a, b) => b[1] - a[1] || b[0].year - a[0].year).map(x => x[0]);
+  };
+  const drawBrands = () => {
+    const bl = cat.brands[preset] || [];
+    if (!bl.includes(brand)) brand = bl[0] || '';
+    const cnt = {}; for (const m of cat.list) if (m.kind === preset) cnt[m.brand] = (cnt[m.brand] || 0) + 1;
+    brandSel.replaceChildren(...bl.map(b => h('option', { value: b }, `${b} (${cnt[b] || 0})`)));
+    brandSel.value = brand;
+  };
+  const drawGallery = ms => {
+    const key = mq + '|' + preset + '|' + brand; if (key !== galKey) { galKey = key; galN = 36; }
+    if (!ms.length) return gal.replaceChildren(h('p', { class: 'hint' }, 'No model matches. Try the model number, a shorter name, or clear the search.'));
+    const pick = m => {
+      if (m.kind !== preset) { catId = m.id; custom = false; cfgI = 0; drawModels(); fillFromModel(); return; }
+      catId = m.id; custom = false; cfgI = 0; modelSel.value = catId;
+      if (m.brand !== brand) { brand = m.brand; brandSel.value = brand; }
+      drawConfigs(); fillFromModel();
+      for (const c of gal.querySelectorAll('.mcard')) c.classList.toggle('on', c.dataset.id === catId);
+    };
+    const kindName = k => (cloudKind(k) || [])[1] || k;
+    const cards = ms.slice(0, galN).map(m => {
+      const id = m.code || m.uaModel || (m.alt ? m.alt.split(' ')[0] : '');
+      const c = h('button', { class: 'mcard' + (m.id === catId ? ' on' : ''), type: 'button', title: m.name, onclick: () => pick(m) },
+        PV ? PV.svg(m, color, { small: true, px: 84 }) : h('span', {}),
+        h('b', {}, m.name), h('small', {}, [id, m.year || ''].filter(Boolean).join(' | ')), mq ? h('small', { class: 'mk' }, `${m.brand} | ${kindName(m.kind)}`) : null);
+      c.dataset.id = m.id; return c;
+    });
+    if (ms.length > galN) cards.push(h('button', { class: 'btn mmore', type: 'button', onclick: () => { galN += 36; drawGallery(ms); } }, `Show more (${ms.length - galN} left)`));
+    gal.replaceChildren(...cards);
+  };
+  const drawModels = () => {
+    const ms = modelsOf();
+    if (!ms.some(m => m.id === catId) && !custom) catId = ms[0] ? ms[0].id : '';
+    const cm = byId(catId);
+    if (cm && cm.kind !== preset) { preset = cm.kind; drawTypes(); drawBrowsers(); }
+    if (cm && cm.brand !== brand) { brand = cm.brand; drawBrands(); }
+    const opts = ms.slice(0, 400); if (cm && !opts.includes(cm)) opts.unshift(cm);
+    modelSel.replaceChildren(...(catId ? [] : [h('option', { value: '' }, custom ? 'Keep this device\'s own model' : ms.length ? 'Choose a model' : 'No model matches')]), ...opts.map(m => h('option', { value: m.id }, `${mq ? m.brand + ' ' : ''}${m.name}${m.code ? ' [' + m.code + ']' : ''}${m.year ? ' (' + m.year + ')' : ''}`)));
+    modelSel.value = catId;
+    drawGallery(ms);
+    drawConfigs();
+  };
+  const drawConfigs = () => {
+    const m = byId(catId), cs = m ? modelConfigs(m) : [];
+    cfgI = Math.max(0, Math.min(cfgI, cs.length - 1));
+    cfgSel.replaceChildren(...cs.map((c, i) => h('option', { value: String(i) }, m.kind === 'iphone' || m.kind === 'ipad' ? gbText(c.st) : `${c.ram} GB RAM | ${gbText(c.st)}`)));
+    cfgSel.value = String(cfgI);
+    drawSpecs();
+  };
+  const cfgNow = () => { const m = byId(catId), cs = m ? modelConfigs(m) : []; return cs[cfgI] || { ram: C.ram || 0, st: C.st || 0 }; };
+  const drawSpecs = () => {
+    const m = byId(catId), c = cfgNow();
+    const w = +wI.value || (m && m.w) || 0, hh = +hI.value || (m && m.h) || 0, d = +dI.value || (m && m.dpr) || 1;
+    const row = (k, v) => v ? h('div', { class: 'spec' }, h('small', {}, k), h('b', {}, String(v))) : null;
+    pvBox.replaceChildren(...(m && PV ? [PV.svg(m, color, { side: 'both', px: 210 })] : []));
+    specs.replaceChildren(...(m ? [
+      row('Brand', m.brand), row('Released', m.year), row('Operating system', (m.kind === 'iphone' || m.kind === 'ipad' ? 'iOS/iPadOS ' : m.kind === 'mac' ? 'macOS ' : m.kind === 'windows' ? 'Windows ' : 'Android ') + m.os),
+      row('Chip', m.chip), row('RAM', c.ram ? c.ram + ' GB' : ''), row('Storage', c.st ? gbText(c.st) : ''), row('CPU cores shown to sites', (+coresI.value || m.cores)),
+      row('Screen (CSS px)', `${w} x ${hh}`), row('Pixel ratio', d + 'x'), row('Real resolution', `${Math.round(w * d)} x ${Math.round(hh * d)}`), row('Model number', m.code || ''), row('Apple identifier / number', m.alt), row('Model code in user agent', m.uaModel), row('Region', m.region)
+    ].filter(Boolean) : [h('p', { class: 'hint' }, 'Custom device: set the screen size under High configuration.')]));
+  };
+  const fillFromModel = () => { const m = byId(catId); if (!m) return; model.value = m.name; wI.value = m.w; hI.value = m.h; dI.value = m.dpr; coresI.value = m.cores; };
+  const drawBrowsers = () => { const l = CLOUD_BROWSER_LIST[preset] || []; browserSel.replaceChildren(...l.map(([v, t]) => h('option', { value: v }, t))); browserSel.value = l.some(b => b[0] === (C.browser)) && preset === C.preset ? C.browser : CLOUD_BROWSER_DEF[preset]; };
+  const drawTypes = () => typeTiles.replaceChildren(...CLOUD_KINDS.map(([k, label, size, icon]) => h('button', { class: 'ptile' + (k === preset ? ' on' : ''), onclick: () => { preset = k; catId = ''; custom = false; mq = ''; mSearch.value = ''; if (isNew && !nameTouched) name.value = `${cloudKind(k)[1]} ${CD().length + 1}`; drawTypes(); drawBrands(); drawModels(); fillFromModel(); drawBrowsers(); drawSpecs(); } }, ic(icon, 26), label, h('small', {}, size))));
+  const drawSw = () => sw.replaceChildren(...COLORS.concat(['#22d3ee']).map(c => h('button', { class: 'sw' + (c === color ? ' on' : ''), style: `background:${c}`, title: c, onclick: () => { color = c; drawSw(); } })));
+  brandSel.addEventListener('change', () => { brand = brandSel.value; catId = ''; custom = false; mq = ''; mSearch.value = ''; drawModels(); fillFromModel(); });
+  modelSel.addEventListener('change', () => { catId = modelSel.value; custom = false; cfgI = 0; drawConfigs(); fillFromModel(); drawSpecs(); });
+  cfgSel.addEventListener('change', () => { cfgI = +cfgSel.value; drawSpecs(); });
+  mSearch.addEventListener('input', () => { mq = mSearch.value.trim(); custom = false; catId = ''; drawModels(); fillFromModel(); });
+  for (const el of [wI, hI, dI, coresI]) el.addEventListener('input', drawSpecs);
+  // saved device: show its own model/config first
+  if (cur0) { const cs = modelConfigs(cur0); cfgI = Math.max(0, cs.findIndex(c => c.ram === C.ram && c.st === C.st)); }
+  drawTypes(); drawSw(); drawBrands(); drawModels(); drawBrowsers(); if (!isNew && (cur0 || custom)) { model.value = C.model || (cur0 && cur0.name) || ''; wI.value = C.w || (cur0 ? cur0.w : ''); hI.value = C.h || (cur0 ? cur0.h : ''); dI.value = C.dpr || (cur0 ? cur0.dpr : ''); coresI.value = C.cores || (cur0 ? cur0.cores : ''); drawSpecs(); } else fillFromModel();
+  const start = h('textarea', { class: 'text short', rows: '2', placeholder: 'Optional. One link per line, up to 5. They open when the device starts.', spellcheck: 'false', autocomplete: 'off' });
+  start.value = p ? p.startUrl || '' : '';
+  const lang = langField(p ? p.lang : ''), vpn = serverSelect(p && p.vpnId), px = proxyField(p && p.proxy, p && p.id);
+  const fresh = h('input', { type: 'checkbox' });
+  const macVal = el => el.value.replace(/[:\-\s]/g, '').toUpperCase();
+  const save = async go => {
+    if (!name.value.trim()) return name.focus();
+    if ((macVal(wifi) && !/^[0-9A-F]{12}$/.test(macVal(wifi))) || (macVal(bt) && !/^[0-9A-F]{12}$/.test(macVal(bt)))) return toast('A MAC address has 12 letters/numbers, for example 02:1A:2B:3C:4D:5E');
+    if (macOn.checked && !adapter.value) return toast('Choose the PC network adapter, or untick the PC MAC option');
+    const c = cfgNow();
+    const r = await tn.invoke('cloud:save', { id: p ? p.id : '', name: name.value, preset, model: model.value, catalogId: catId, w: wI.value, h: hI.value, dpr: dI.value, cores: coresI.value, ram: c.ram, st: c.st,
+      browser: browserSel.value, touch: touch.checked, mac: { wifi: macVal(wifi), bt: macVal(bt) }, adapter: adapter.value, macApply: macOn.checked,
+      color, startUrl: start.value, lang: lang.get(), vpnId: vpn.value, proxy: px.get(), newUA: fresh.checked });
+    if (typeof r === 'string') return toast(PROXY_ERR[r] || (r === 'full' ? 'The device list is full' : 'Could not save'));
+    if (!r || !r.ok) return toast('Could not save');
+    closeModal(); toast(isNew ? (go ? 'Device created. Opening in its own window...' : 'Cloud device created') : 'Saved. Start it to use the changes');
+    if (go) tn.invoke('cloud:launch', r.id);
+  };
+  name.addEventListener('keydown', e => { if (e.key === 'Enter') save(true); });
+  const touchable = () => ['android', 'iphone', 'atab', 'ipad'].includes(preset);
+  const touchRow = h('label', { class: 'opt' }, touch, h('span', {}, h('b', {}, 'Touch with the mouse'), h('small', {}, 'Drag to scroll and click to tap, like a finger. Phones and tablets only.')));
+  openModal(isNew ? 'New cloud device' : p.name, h('div', { class: 'stack' },
+    h('div', { class: 'cols' }, h('div', { class: 'field' }, h('label', {}, 'Name'), name), h('div', { class: 'field' }, h('label', {}, 'Model name'), model)),
+    h('div', { class: 'field' }, h('label', {}, 'Device type'), typeTiles),
+    h('div', { class: 'cols3' }, h('div', { class: 'field' }, h('label', {}, 'Brand'), brandSel), h('div', { class: 'field' }, h('label', {}, `Model (${cat.stats.models.toLocaleString()} available)`), modelSel), h('div', { class: 'field' }, h('label', {}, 'RAM and storage'), cfgSel)),
+    h('div', { class: 'field' }, h('label', {}, 'Search any model or model number (all brands and device types)'), mSearch, gal),
+    h('div', { class: 'field' }, h('label', {}, 'Picture and features of this model (set for you)'), h('div', { class: 'specwrap' }, pvBox, specs)),
+    h('div', { class: 'cols' }, h('div', { class: 'field' }, h('label', {}, 'Browser on this device'), browserSel), h('div', { class: 'field' }, h('label', {}, 'Colour'), sw)),
+    touchRow,
+    h('details', { class: 'adv' }, h('summary', {}, 'High configuration'),
+      h('div', { class: 'cols3' }, h('div', { class: 'field' }, h('label', {}, 'Screen width'), wI), h('div', { class: 'field' }, h('label', {}, 'Screen height'), hI), h('div', { class: 'field' }, h('label', {}, 'Pixel ratio'), dI)),
+      h('div', { class: 'field', style: 'margin-top:10px' }, h('label', {}, 'CPU cores the sites see'), coresI)),
+    h('div', { class: 'sep' }),
+    h('div', { class: 'field' }, h('label', {}, 'MAC address of this device'),
+      h('div', { class: 'row' }, wifi, h('button', { class: 'btn', title: 'New random Wi-Fi MAC', onclick: () => rollMac(wifi) }, ic('reload'))),
+      h('div', { class: 'row', style: 'margin-top:6px' }, bt, h('button', { class: 'btn', title: 'New random Bluetooth MAC', onclick: () => rollMac(bt) }, ic('reload'))),
+      h('p', { class: 'hint' }, 'Every device has its own Wi-Fi and Bluetooth MAC (a private address, like a real phone). It is shown in the device\'s About screen.')),
+    h('label', { class: 'opt' }, macOn, h('span', {}, h('b', {}, 'Also set this PC\'s network adapter to the Wi-Fi MAC when the device starts'), h('small', {}, 'Windows only. Asks for administrator and the internet drops for a few seconds. Restore it anytime in Settings > MAC.'))),
+    h('div', { class: 'field' }, adapter),
+    h('div', { class: 'sep' }),
+    h('div', { class: 'field' }, h('label', {}, 'VPN server'), vpn),
+    h('div', { class: 'field' }, h('label', {}, 'IP proxy'), px.node),
+    lang.node,
+    h('div', { class: 'field' }, h('label', {}, 'Start links'), start),
+    isNew ? null : h('label', { class: 'opt' }, fresh, h('span', {}, h('b', {}, 'Give it a new browser identity'), h('small', {}, 'Makes a fresh, never-used user agent for this device and browser. Logins stay.' + (p && p.ua ? ' Now: ' + p.ua.slice(0, 110) : '')))),
+    h('p', { class: 'hint' }, 'A cloud device is a sealed browser identity: its logins, cookies, user agent, MAC and connection never mix with your accounts or with other devices. Creating it opens it straight away in its own window. Apps open as their real websites; add more from Tab Nest Store.'),
+    h('div', { class: 'row', style: 'justify-content:flex-end;flex-wrap:wrap' },
+      p ? h('button', { class: 'btn', onclick: () => appsModal(p) }, ic('cloud', 15), 'Tab Nest Store') : null,
+      p ? h('button', { class: 'btn', onclick: () => cloudCheck(p) }, ic('globe', 15), 'Check IP') : null,
+      h('button', { class: 'btn', onclick: () => save(false) }, isNew ? 'Create only' : 'Save'),
+      h('button', { class: 'btn primary', onclick: () => save(true) }, ic('power', 15), isNew ? 'Create and open' : 'Save and open'))), true);
+  setTimeout(() => name.select(), 40);
 }
 
 /* ---------- Web page: search, suggestions, quick sites ---------- */
@@ -1131,6 +1632,7 @@ $('#navPlay').onclick = toggleMode('play');
 $('#navApp').onclick = toggleMode('app');
 $('#navWeb').onclick = toggleMode('web');
 $('#navVpn').onclick = toggleMode('vpn');
+$('#navCloud').onclick = toggleMode('cloud');
 $('#lockBtn').replaceChildren(ic('lock', 16)); $('#lockBtn').onclick = () => tn.invoke('lock:now');
 $('#star').replaceChildren(ic('star', 16)); $('#star').onclick = () => S.activeTabId && tn.invoke('bookmark:toggle', S.activeTabId);
 $('#device').onchange = e => S.activeTabId && tn.invoke('tab:device', S.activeTabId, e.target.value);
@@ -1138,6 +1640,7 @@ $('#back').onclick = () => tn.invoke('nav', 'back');
 $('#forward').onclick = () => tn.invoke('nav', 'forward');
 $('#reload').onclick = () => tn.invoke('nav', 'reload');
 $('#quickClear').onclick = clearModal;
+$('#goBtn').onclick = () => { if (S.activeTabId) tn.invoke('tab:go', S.activeTabId, $('#url').value); $('#url').blur(); };
 $('#url').addEventListener('keydown', e => { if (e.key === 'Enter' && S.activeTabId) { tn.invoke('tab:go', S.activeTabId, e.target.value); e.target.blur(); } });
 $('#url').addEventListener('focus', e => e.target.select());
 
@@ -1151,8 +1654,8 @@ barUA.last = null;
 $('#playUA').replaceChildren(barUA.br, barUA.upd, barUA.os, barUA.again);
 $('#playSetup').replaceChildren(ic('gear', 15), h('span', {}, 'Setup'));
 $('#playSetup').onclick = () => {
-  const p = S.profiles.find(x => x.id === ui.playAcc);
-  if (!p) return toast('Add an account first');
+  const p = PP().find(x => x.id === ui.playAcc);
+  if (!p) return toast('Create a Play account first');
   openModal(`Play setup - ${p.name}`, setupForm(p.id, 'Save and reload videos', () => { closeModal(); toast('Saved. The videos reload'); }), true);
 };
 $('#playAcc').onchange = async e => {
@@ -1166,17 +1669,26 @@ $('#playAdd').onclick = addVideosModal;
 $('#playLink').addEventListener('keydown', async e => {
   const url = e.target.value.trim();
   if (e.key !== 'Enter' || !url) return;
-  if (!S.profiles.length) return toast('Add an account first');
-  const r = await tn.invoke('play:add', ui.playAcc || S.activeProfileId || S.profiles[0].id, [url]);
+  if (!PP().length) { toast('Create a Play account first'); return playAccountModal(); }
+  const r = await tn.invoke('play:add', ui.playAcc || PP()[0].id, [url]);
   if (r && r.added) { e.target.value = ''; toast('Video added'); } else toast('Could not add this link');
 });
-$('#playSocial').onclick = () => settingsModal('linked');
-$('#navSocial').append(ic('grid'), h('span', { class: 'navtext' }, 'Social accounts'));
-$('#navSocial').onclick = () => settingsModal('linked');
+$('#tabPanel').replaceChildren(ic('grid', 15), h('span', {}, 'Tab control'));
+$('#tabPanel').onclick = () => tn.invoke('tpanel:open');
+$('#linkLogin').replaceChildren(ic('users', 15), h('span', {}, 'Login'));
+$('#linkLogin').onclick = () => quickLogin(S.activeProfileId);
+$('#playAccounts').replaceChildren(ic('plus', 15), h('span', {}, 'Play accounts'));
+$('#playAccounts').onclick = playAccountModal;
+$('#playLogin').replaceChildren(ic('users', 15), h('span', {}, 'Login'));
+$('#playLogin').onclick = () => { if (!ui.playAcc) { toast('Create a Play account first'); return playAccountModal(); } quickLogin(ui.playAcc); };
+$('#playSocial').onclick = socialModal;
+$('#navSocial').append(navIcon('users'), h('span', { class: 'navtext' }, 'Social accounts'));
+$('#navSocial').onclick = socialModal;
+$('#navBin').append(navIcon('trash'), h('span', { class: 'navtext' }, 'Recycle bin'));
+$('#navBin').onclick = binModal;
 $('#playPanel').replaceChildren(ic('external', 15), h('span', {}, 'Control panel'));
 $('#playPanel').onclick = () => tn.invoke('panel:open');
 const FEED_BTN = [['tiktok', 'TikTok'], ['youtube', 'YouTube Shorts'], ['facebook', 'Facebook Reels'], ['instagram', 'Instagram Reels']];
-$('#playFeeds').replaceChildren(...FEED_BTN.map(([k, label]) => h('button', { class: 'feedbtn', title: `Open ${label} feed`, 'aria-label': `Open ${label} feed`, onclick: () => openFeed(k) }, BR ? BR.brandIcon(k, 28) : label)));
 $('#playSize').onchange = e => { ui.size = e.target.value; renderPlay(); sendRects(); };
 $('#stage').addEventListener('scroll', () => sendRects(), { passive: true });
 $('#playClear').onclick = async () => { if (await ask('Remove all videos?', 'Remove all', true)) { ui.selected.clear(); tn.invoke('play:clear'); } };
@@ -1187,8 +1699,26 @@ new ResizeObserver(() => { if (S && S.mode === 'play') { sendRects(); } }).obser
 tn.on('state', s => { S = s; render(); });
 tn.on('focus-url', () => $('#url').focus());
 applySide();
-window.TNUI = { ask, h, openModal, closeModal, toast, ic, tn, uaField };
-tn.invoke('state:get').then(s => { S = s; render(); tn.invoke('app:ready'); }).catch(err => {
+window.TNUI = { ask, h, openModal, closeModal, toast, ic, tn, uaField, navIcon };
+/* ---------- loading screen: shown while Tabnest starts, then it melts away into the app ---------- */
+const splash = { el: $('#splash'), fill: $('#splashFill'), step: $('#splashStep'), timers: [] };
+function splashSet(p, text) { if (!splash.el) return; splash.fill.style.setProperty('--p', p); if (text) splash.step.textContent = text; }
+function splashDone() {
+  if (!splash.el) return tn.invoke('app:ready');
+  const MIN = 1900, wait = Math.max(0, MIN - (performance.now() - (window.__tnBoot || 0)));
+  setTimeout(() => {
+    splashSet(1, 'Welcome');
+    setTimeout(() => {
+      splash.el.classList.add('leave');
+      // the page views of the window are shown only once the loading screen has faded away
+      setTimeout(() => { splash.el.remove(); splash.el = null; tn.invoke('app:ready'); pageEnter(); }, document.documentElement.classList.contains('lite') ? 80 : 640);
+    }, 320);
+  }, wait);
+}
+splashSet(0.12, 'Starting up');
+splash.timers.push(setTimeout(() => splashSet(0.38, 'Preparing your workspace'), 380));
+tn.invoke('state:get').then(s => { S = s; splashSet(0.72, 'Loading your accounts'); render(); splashSet(0.92, 'Almost ready'); splashDone(); }).catch(err => {
+  if (splash.el) { splash.el.remove(); splash.el = null; }
   const d = document.createElement('pre');
   d.style.cssText = 'position:fixed;inset:0;margin:0;padding:24px;background:#0b0f17;color:#ff8d9b;white-space:pre-wrap;z-index:99';
   d.textContent = 'Tabnest could not start:\n' + (err && err.message || err);

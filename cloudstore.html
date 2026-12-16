@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src file: data: https:; form-action 'none'; connect-src 'none'">
+<title>Tab Nest Store</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;font:14px "Segoe UI Variable","Segoe UI",system-ui,-apple-system,sans-serif;color:#fff}
+body{background:radial-gradient(900px 600px at 15% 0%,color-mix(in srgb,var(--c,#6f8cff) 40%,transparent),transparent 60%),linear-gradient(160deg,#0f1530,#0a0d1f);display:flex;flex-direction:column}
+header{flex:none;display:flex;align-items:center;gap:10px;padding:14px 16px 8px}
+.back{width:38px;height:38px;border-radius:50%;border:0;background:rgba(255,255,255,.14);color:#fff;font-size:18px;cursor:pointer}
+.back:hover{background:rgba(255,255,255,.24)}
+h1{margin:0;font-size:20px;letter-spacing:-.01em;flex:1}h1 small{display:block;font-size:11.5px;font-weight:500;opacity:.65;letter-spacing:0}
+.search{margin:0 16px 8px;height:42px;border-radius:21px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.12);color:#fff;font:inherit;padding:0 18px;outline:none}
+.search::placeholder{color:rgba(255,255,255,.55)}
+.chips{flex:none;display:flex;gap:7px;overflow-x:auto;padding:2px 16px 10px;scrollbar-width:none}.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.08);color:#fff;border-radius:999px;padding:7px 14px;font:inherit;font-size:13px;cursor:pointer;white-space:nowrap}
+.chip.on{background:#fff;color:#10142a;font-weight:650;border-color:#fff}
+main{flex:1;overflow-y:auto;padding:4px 16px 24px}
+.list{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
+.app{display:flex;align-items:center;gap:12px;padding:11px 13px;border-radius:18px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.14);backdrop-filter:blur(10px)}
+.ico{flex:none;width:46px;height:46px;border-radius:23%;display:grid;place-items:center;font-weight:800;font-size:17px;overflow:hidden}
+.chrome{width:46px;height:46px;border-radius:50%;background:conic-gradient(from -30deg,#ea4335 0 33.3%,#fbbc05 0 66.6%,#34a853 0);display:grid;place-items:center}.chrome i{width:46%;height:46%;border-radius:50%;background:#4285f4;border:3px solid #fff}
+.chrome.beta{filter:hue-rotate(-18deg) saturate(1.15)}.chrome{position:relative}.chrome.beta::after{content:"\3b2";position:absolute;right:-3px;bottom:-3px;width:20px;height:20px;border-radius:50%;background:#1a1f3a;color:#ffd166;font-size:12px;font-weight:800;display:grid;place-items:center;border:2px solid #fff}
+.meta{flex:1;min-width:0}.meta b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.meta small{opacity:.65;font-size:12px}
+.get{flex:none;border:0;border-radius:999px;padding:8px 18px;font:inherit;font-weight:700;font-size:13px;cursor:pointer;background:#fff;color:#10142a;transition:transform .15s}
+.get:active{transform:scale(.94)}.get.in{background:rgba(255,255,255,.16);color:#fff;font-weight:600}
+.imp{margin:6px 0 16px;padding:14px;border-radius:18px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.14);display:grid;gap:8px}
+.imp h3{margin:0;font-size:14px}.imp .r{display:flex;gap:8px;flex-wrap:wrap}.imp input{flex:1;min-width:140px;height:40px;border-radius:12px;border:1px solid rgba(255,255,255,.18);background:rgba(0,0,0,.25);color:#fff;font:inherit;padding:0 12px;outline:none}
+.imp button{height:40px;border-radius:12px;border:0;background:linear-gradient(105deg,#6f8cff,#a56bff);color:#fff;font:inherit;font-weight:700;padding:0 18px;cursor:pointer}
+.msg{padding:30px;text-align:center;opacity:.75}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:rgba(20,26,50,.96);border:1px solid rgba(255,255,255,.18);padding:10px 18px;border-radius:999px;font-size:13px;z-index:5}
+</style>
+</head>
+<body>
+<script src="brands.js"></script>
+<header><button class="back" id="back" title="Back to the home screen">&#8592;</button><h1>Tab Nest Store<small id="sub"></small></h1></header>
+<input class="search" id="q" placeholder="Search apps" spellcheck="false" autocomplete="off">
+<div class="chips" id="chips"></div>
+<main id="main"></main>
+<script>
+(function () {
+  var q = new URLSearchParams(location.search), API = window.tnDevice;
+  document.title = 'Tab Nest Store'; document.documentElement.style.setProperty('--c', q.get('c') || '#6f8cff');
+  var BRAND_COL = { whatsapp: '#25d366', messenger: '#0a7cff', telegram: '#2aabee', netflix: '#e50914', spotify: '#1db954', gmail: '#ea4335', maps: '#34a853', drive: '#fbbc05', photos: '#ea4335', calendar: '#4285f4', translate: '#4285f4', amazon: '#ff9900', wikipedia: '#636466', chatgpt: '#10a37f', claude: '#d97757', speedtest: '#141526', discord: '#5865f2', snapchat: '#fffc00', pinterest: '#e60023', reddit: '#ff4500', skype: '#00aff0', zoom: '#2d8cff', slack: '#4a154b', twitch: '#9146ff', github: '#24292e', notion: '#2b2b2b', canva: '#00c4cc', paypal: '#003087', binance: '#f3ba2f', uber: '#111', tinder: '#fe3c72', ebay: '#e53238', aliexpress: '#e62e04', daraz: '#f85606', bkash: '#e2136e', nagad: '#ec1c24', outlook: '#0078d4', teams: '#6264a7', onedrive: '#0a64ad', docs: '#4285f4', sheets: '#0f9d58', slides: '#f4b400', gemini: '#4285f4', hotstar: '#0f1014', roblox: '#222', steam: '#171a21', duolingo: '#58cc02', airbnb: '#ff5a5f', booking: '#003580', fiverr: '#1dbf73', upwork: '#14a800', dropbox: '#0061ff', trello: '#0079bf', figma: '#a259ff', threads: '#101010', tumblr: '#001935', quora: '#b92b27', medium: '#111', vimeo: '#1ab7ea', soundcloud: '#ff5500', deezer: '#a238ff', foodpanda: '#d70f64', pathao: '#e8133c', imdb: '#f5c518', yahoo: '#6001d2', bing: '#008373', duckduckgo: '#de5833' };
+var BR = window.TNBrand, palette = ['#5b8def', '#e8604c', '#2fb67c', '#f2a93b', '#a45fe0', '#2aa9c9', '#e0578f', '#6b7bd6'];
+  var $ = function (id) { return document.getElementById(id); };
+  var h = function (t, c, x) { var e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
+  var data = { store: [], cats: [] }, cat = 'All', query = '';
+  $('sub').textContent = (q.get('n') || 'Device');
+  $('back').onclick = function () { if (API) API.invoke('cdev:go', 'home'); };
+  function toast(t) { var n = h('div', 'toast', t); document.body.append(n); setTimeout(function () { n.remove(); }, 1800); }
+  // Real app logo: the site's own icon, loaded in the background. The letter tile stays until (and unless) it arrives.
+  function logo(box, url, px) {
+    var host = ''; try { host = new URL(url).hostname; } catch (e) { return; }
+    if (!host || host === 'localhost') return;
+    var im = new Image(); im.alt = ''; im.decoding = 'async'; im.loading = 'lazy'; im.referrerPolicy = 'no-referrer'; im.draggable = false;
+    im.onload = function () { if (im.naturalWidth < 16) return; box.textContent = ''; box.style.background = '#fff'; box.style.padding = Math.round(px * .14) + 'px'; im.style.cssText = 'width:100%;height:100%;object-fit:contain;border-radius:' + Math.round(px * .16) + 'px'; box.append(im); };
+    im.src = 'https://www.google.com/s2/favicons?domain=' + encodeURIComponent(host) + '&sz=128';
+  }
+  function icon(a) {
+    if (a.b) { var c = h('span', 'chrome' + (a.b === 'chromebeta' ? ' beta' : '')); c.append(h('i')); return c; }
+    var bk = BR && BR.brandOf(a.u);
+    if (bk) { var w = h('span', 'ico'); w.style.background = 'none'; var i = BR.brandIcon(bk, 46); i.style.width = i.style.height = '46px'; w.append(i); return w; }
+    var s = 0; for (var k = 0; k < a.n.length; k++) s += a.n.charCodeAt(k);
+    var t = h('span', 'ico', a.n.slice(0, 1).toUpperCase()), bc = BRAND_COL[a.n.toLowerCase().replace(/[^a-z]/g, '')]; t.style.background = bc ? 'linear-gradient(145deg,' + bc + ',color-mix(in srgb,' + bc + ' 55%,#000))' : 'linear-gradient(145deg,' + palette[s % palette.length] + ',#222a55)'; if (bc === '#fffc00' || bc === '#fbbc05' || bc === '#f3ba2f' || bc === '#f5c518') t.style.color = '#222'; logo(t, a.u, 46); return t;
+  }
+  function act(fn) { if (!API) return; fn().then(load); }
+  function draw() {
+    var chips = $('chips'); chips.replaceChildren();
+    ['All', 'Installed', 'Updated'].concat(data.cats).forEach(function (c) { var b = h('button', 'chip' + (cat === c ? ' on' : ''), c); b.onclick = function () { cat = c; draw(); }; chips.append(b); });
+    var main = $('main'); main.replaceChildren();
+    var imp = h('div', 'imp'); imp.append(h('h3', '', 'Import an app'));
+    var r = h('div', 'r'), n = h('input'), u = h('input'), go = h('button', '', 'Import');
+    n.placeholder = 'App name'; n.maxLength = 30; u.placeholder = 'https://link-of-the-app.com'; u.spellcheck = false;
+    var run = function () { if (!n.value.trim() || !u.value.trim()) return toast('Type a name and a link'); API.invoke('cdev:import', n.value, u.value).then(function (ok) { if (!ok) return toast('The link is not valid'); toast('App imported'); cat = 'Imported'; load(); }); };
+    go.onclick = run; u.onkeydown = function (e) { if (e.key === 'Enter') run(); };
+    r.append(n, u, go); imp.append(r);
+    var ql = query.trim().toLowerCase();
+    var rows = data.store.filter(function (a) { return (cat === 'All' || (cat === 'Installed' ? a.i : cat === 'Updated' ? a.up : a.c === cat)) && (!ql || a.n.toLowerCase().indexOf(ql) >= 0); });
+    var list = h('div', 'list');
+    rows.forEach(function (a) {
+      var it = h('div', 'app'), m = h('div', 'meta'); m.append(h('b', '', a.n), h('small', '', a.c + (a.v ? ' · v' + a.v : '') + (a.up ? ' · Updated ✓' : '')));
+      if (a.v && a.d) m.title = 'Released ' + a.d;
+      var b = h('button', 'get' + (a.i ? ' in' : ''), a.i ? 'Remove' : 'Get');
+      b.onclick = function () { act(function () { return API.invoke(a.i ? 'cdev:uninstall' : 'cdev:install', a.k); }); toast(a.i ? a.n + ' removed' : a.n + ' installed'); };
+      it.append(icon(a), m, b); list.append(it);
+    });
+    main.append(imp, rows.length ? list : h('div', 'msg', 'Nothing here yet.'));
+  }
+  function load() { if (!API) return; API.invoke('cdev:state').then(function (s) { data = s || data; stamp(); draw(); }); }
+  $('q').addEventListener('input', function (e) { query = e.target.value; draw(); });
+  function stamp() { $('sub').textContent = (q.get('n') || 'Device') + (data.checkedAt ? ' · Versions checked ' + new Date(data.checkedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''); }
+  // Show new versions while the store stays open, without disturbing typing or scrolling.
+  setInterval(function () {
+    if (!API) return;
+    API.invoke('cdev:state').then(function (s) {
+      if (!s) return;
+      var sig = function (d) { return d.store.map(function (a) { return a.k + a.v + a.up + a.i; }).join(); };
+      var same = sig(s) === sig(data); data = s; stamp();
+      var typing = [].some.call(document.querySelectorAll('.imp input'), function (i) { return i.value || i === document.activeElement; });
+      if (!same && !typing) { var top = $('main').scrollTop; draw(); $('main').scrollTop = top; }
+    });
+  }, 60000);
+  draw(); load();
+})();
+</script>
+</body>
+</html>
