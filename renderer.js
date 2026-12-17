@@ -716,24 +716,35 @@ function playTargets() {
   return ui.target === 'all' ? all : all.filter(id => ui.selected.has(id));
 }
 function addVideosModal() {
-  if (!PP().length) { toast('Create a Play account first'); return playAccountModal(); }
   const left = S.play.max - S.play.tiles.length;
   if (left <= 0) return toast(`The list is full (${S.play.max})`);
-  const acc = ui.playAcc || PP()[0].id;
+  const acc = ui.playAcc || (PP()[0] && PP()[0].id);
+  let how = 'web';
   const ta = h('textarea', { class: 'text', placeholder: 'Paste video links, one per line', spellcheck: 'false' });
+  const hint = h('p', { class: 'hint' });
+  const feeds = h('div', {}, h('div', { class: 'sep' }), h('p', { class: 'hint' }, 'Or open an app or site to pick videos from:'),
+    h('div', { class: 'feeds' }, FEED_BTN.map(([k, label]) => h('button', { class: 'feedbtn', title: `Open ${label}`, 'aria-label': `Open ${label}`, onclick: () => { closeModal(); feedPicker(k, label); } }, BR ? BR.brandIcon(k, 34) : label))));
+  const seg = h('div', { class: 'seg' }, [['web', 'Web View'], ['app', 'App View']].map(([v, l]) => h('button', { 'data-v': v, onclick: () => { how = v; sync(); } }, l)));
+  const sync = () => {
+    for (const b of seg.children) b.classList.toggle('on', b.dataset.v === how);
+    feeds.classList.toggle('hidden', how === 'app');
+    hint.textContent = how === 'web'
+      ? `Web View: the link plays on the website. Account: ${((PP().find(p => p.id === acc)) || {}).name || '(create a Play account first)'}. You can add ${left} more. Videos load as you scroll to them.`
+      : `App View: the link opens in the real app inside the Android phone (for example TikTok), shown right here and controlled from the control panel. You can add ${left} more.`;
+  };
   const go = async () => {
     const urls = ta.value.split(/\s*\n\s*/).map(s => s.trim()).filter(Boolean);
     if (!urls.length) return ta.focus();
-    const r = await tn.invoke('play:add', acc, urls);
+    if (how === 'web' && !PP().length) { toast('Create a Play account first'); closeModal(); return playAccountModal(); }
+    const r = how === 'app' ? await tn.invoke('play:addApp', urls) : await tn.invoke('play:add', acc, urls);
+    if (r.error === 'setup') { closeModal(); return phoneSetupWatch(r.setup); }
+    if (r.error === 'wait') return toast('Please wait a moment and try again');
     if (r.error === 'mismatch') return toast('Clear the current videos before using another account');
     if (!r.added) return toast(r.skipped ? 'Those links are already in the list' : 'No valid links found');
     closeModal(); toast(`${r.added} added${r.skipped ? `, ${r.skipped} repeated link skipped` : ''}${r.full ? ' (list full)' : ''}`);
   };
-  openModal('Add videos', h('div', { class: 'stack' },
-    h('p', { class: 'hint' }, `Account: ${(PP().find(p => p.id === acc) || {}).name}. You can add ${left} more. Videos load as you scroll to them.`),
-    ta, h('button', { class: 'btn primary', onclick: go }, 'Add'),
-    h('div', { class: 'sep' }), h('p', { class: 'hint' }, 'Or open an app or site to pick videos from:'),
-    h('div', { class: 'feeds' }, FEED_BTN.map(([k, label]) => h('button', { class: 'feedbtn', title: `Open ${label}`, 'aria-label': `Open ${label}`, onclick: () => { closeModal(); feedPicker(k, label); } }, BR ? BR.brandIcon(k, 34) : label)))));
+  openModal('Add videos', h('div', { class: 'stack' }, seg, hint, ta, h('button', { class: 'btn primary', onclick: go }, 'Add'), feeds));
+  sync();
   setTimeout(() => ta.focus(), 40);
 }
 
@@ -1057,8 +1068,8 @@ function buildApp() {
   const closeAll = h('button', { class: 'btn danger', onclick: () => tn.invoke('apps:closeAll') }, ic('close', 14), h('span', {}, 'Close all apps'));
   const viewer = h('div', { class: 'appviewer hidden' });
   const page = h('div', { class: 'page' },
-    h('div', { class: 'pagehead' }, h('div', { class: 'bigicon sm' }, ic('phone', 24)), h('div', { class: 'grow' }, h('h2', {}, 'Apps'), h('p', { class: 'hint' }, 'Every app opens inside Tabnest, under the user agent of the account you choose. Add any website as your own app.')),
-      h('button', { class: 'btn primary', onclick: addAppModal }, ic('plus', 15), h('span', {}, 'Add app'))),
+    h('div', { class: 'pagehead' }, h('div', { class: 'bigicon sm' }, ic('phone', 24)), h('div', { class: 'grow' }, h('h2', {}, 'Apps'), h('p', { class: 'hint' }, 'Real Android apps from your cloud phone. Every app you download in the phone shows here by itself. Press an app to open it, press + for another copy of it.')),
+      h('button', { class: 'btn primary', onclick: () => tn.invoke('phone:open', '', false).then(phoneResult)  }, ic('phone', 15), h('span', {}, 'Phone'))),
     h('div', { class: 'appbar' }, h('label', { class: 'hint' }, 'Account'), acc, h('label', { class: 'hint' }, 'Open as'), seg, h('span', { class: 'grow' }), closeAll),
     note, grid,
     h('p', { class: 'hint' }, 'Open apps stay in the bar on top. Press Apps there to come back to this list without closing them. Each app has back, reload, home, zoom, mute and a user agent switch.'));
@@ -1112,24 +1123,48 @@ function updateApp() {
     ? `Account user agent: ${prof ? `"${prof.name}"` : 'this account'} opens apps as ${uaLabel(prof && prof.ua)}.`
     : `Apps open as ${APP_DEVS.find(d => d[0] === pref)[1]}, whatever the account user agent is.`;
   closeAll.classList.toggle('hidden', !S.openApps.length);
+  for (const e of [acc, seg, ...acc.parentNode.querySelectorAll('label')]) e.classList.add('hidden');
+  note.textContent = '';
+  if (!ui.phoneAt || Date.now() - ui.phoneAt > 4000) {
+    ui.phoneAt = Date.now();
+    tn.invoke('phone:apps').then(l => { const j = JSON.stringify(l); if (j !== ui.phoneJ) { ui.phoneJ = j; ui.phoneApps = l; appSig = ''; if (S.mode === 'app') updateApp(); } }).catch(() => {});
+  }
   const open = k => { const own = (S.apps.find(a => a.key === k) || {}).pid; return S.openApps.find(a => a.key === k && a.pid === (own || ui.appAcc)); };
-  const sig = JSON.stringify([ui.appAcc, S.apps.map(a => a.key + a.name), S.openApps.map(a => a.id)]);
+  const sig = JSON.stringify([ui.phoneJ || '']);
   if (sig === appSig) return;
   appSig = sig;
-  grid.replaceChildren(...S.apps.map(a => {
-    const look = APP_LOOK[a.key] || [a.name.slice(0, 2), '#6f8cff', '#0b0f17'], o = open(a.key);
-    const bk = BR && (BR.has(a.key) ? a.key : BR.brandOf(a.url)), logo = bk ? BR.brandIcon(bk, 58) : null;
-    return h('div', { class: 'appcard' + (o ? ' open' : ''), onmouseenter: () => tn.invoke('net:warm', ui.appAcc || S.activeProfileId, a.url) },
-      h('button', { class: 'appmain', title: o ? `Show ${a.name}` : `Open ${a.name}`, onclick: () => {
-        if (!S.profiles.length) { toast('Add an account first'); return profileModal(); }
-        tn.invoke('app:open', a.key, ui.appAcc);
-      } },
-        logo ? h('span', { class: 'appico plain' }, logo) : h('span', { class: 'appico', style: `background:${look[1]};color:${look[2]}` }, look[0]),
-        h('span', { class: 'appn' }, a.name),
-        h('span', { class: 'apps' }, o ? 'Open - tap to show' : 'Tap to open')),
-      o ? h('button', { class: 'appx', title: 'Close this app', onclick: () => tn.invoke('tab:close', o.id) }, ic('close', 14)) : null,
-      a.custom ? h('button', { class: 'appx appdel', title: 'Remove this app', onclick: async () => { if (await ask(`Move "${a.name}" to the recycle bin?`, 'Move to bin', true)) tn.invoke('app:remove', a.key); } }, ic('trash', 14)) : null);
+  const apps = ui.phoneApps || [];
+  const openIt = (id, clone) => tn.invoke('phone:open', id, clone).then(phoneResult);
+  if (!apps.length) { grid.replaceChildren(h('p', { class: 'hint' }, 'No apps yet. Press Phone, open Play Store in the phone and download an app. It comes here by itself, and stays here even if you delete the cloud device.')); return; }
+  grid.replaceChildren(...apps.map(a => {
+    const keys = [a.name.toLowerCase().replace(/[^a-z0-9]/g, ''), a.name.toLowerCase().split(' ')[0], 'twitter'], key = BR && keys.find(k => BR.has(k) && (k !== 'twitter' || /^x/i.test(a.name))), logo = key ? BR.brandIcon(key, 58) : null;
+    return h('div', { class: 'appcard' },
+      h('button', { class: 'appmain', title: `Open ${a.name}`, onclick: () => openIt(a.id, false) },
+        logo ? h('span', { class: 'appico plain' }, logo) : h('span', { class: 'appico', style: 'background:#6f8cff;color:#0b0f17' }, a.name.slice(0, 2)),
+        h('span', { class: 'appn' }, a.name), h('span', { class: 'apps' }, a.fixed && !a.saved ? 'Tap to download' : 'Tap to open')),
+      h('button', { class: 'appx', title: 'Open another copy of this app', onclick: () => openIt(a.id, true) }, ic('plus', 14)),
+      a.fixed ? null : h('button', { class: 'appx appdel', title: 'Remove this app from Tab Nest Store', onclick: async () => { if (await ask(`Remove \"${a.name}\" from Tab Nest Store? It stays in the phones that already have it.`, 'Remove', true)) { await tn.invoke('phone:remove', a.id); ui.phoneAt = 0; ui.phoneJ = ''; appSig = ''; updateApp(); } } }, ic('trash', 14)));
   }));
+}
+
+// Phone setup: started by the person's first press, progress is shown until it ends.
+let phoneWatch = 0;
+function phoneResult(r) {
+  if (!r || !r.error) return;
+  if (r.error === 'setup') return phoneSetupWatch(r.setup);
+  toast('Please wait a moment and try again');
+}
+function phoneSetupWatch(first) {
+  if (first && first.error) return toast(first.error);
+  toast((first && first.msg) || 'Phone setup started. Keep the internet on');
+  if (phoneWatch) return;
+  let last = '';
+  phoneWatch = setInterval(async () => {
+    const st = await tn.invoke('phone:setup').catch(() => null);
+    const text = st && (st.error || st.msg);
+    if (text && text !== last) { last = text; toast(text); }
+    if (!st || !st.running) { clearInterval(phoneWatch); phoneWatch = 0; }
+  }, 3000);
 }
 
 function addAppModal() {
@@ -1198,10 +1233,9 @@ function updateVpn() {
 /* ---------- Cloud devices: separate virtual phones, tablets and PCs ---------- */
 // Each device has its own logins, browser identity (user agent), MAC, apps and connection, and opens in its own window shaped like that device.
 const CLOUD_KINDS = [
-  ['android', 'Android phone', '412 x 915', 'phone'], ['iphone', 'iPhone', '390 x 844', 'phone'], ['atab', 'Android tablet', '800 x 1280', 'tablet'], ['ipad', 'iPad', '820 x 1180', 'tablet'],
-  ['windows', 'Windows PC', 'Desktop window', 'monitor'], ['mac', 'Mac / MacBook', 'Desktop window', 'laptop']
+  ['android', 'Android phone', '412 x 915', 'phone'], ['atab', 'Android tablet', '800 x 1280', 'tablet'], ['windows', 'Windows PC', 'Desktop window', 'monitor']
 ];
-const CLOUD_TABS = [['all', 'All'], ['run', 'Running'], ['android', 'Android'], ['iphone', 'iPhone'], ['atab', 'Android Tab'], ['ipad', 'iPad'], ['windows', 'Windows'], ['mac', 'Mac']];
+const CLOUD_TABS = [['all', 'All'], ['run', 'Running'], ['android', 'Android'], ['atab', 'Android Tab'], ['windows', 'Windows']];
 const CLOUD_BROWSER_LIST = {
   android: [['chrome', 'Chrome'], ['chromebeta', 'Chrome Beta'], ['samsung', 'Samsung Internet'], ['edge', 'Edge'], ['firefox', 'Firefox'], ['opera', 'Opera'], ['brave', 'Brave']],
   iphone: [['safari', 'Safari'], ['chrome', 'Chrome'], ['edge', 'Edge'], ['firefox', 'Firefox']],
@@ -1382,7 +1416,7 @@ async function cloudModal(p) {
   const model = h('input', { class: 'text', placeholder: 'Model name (pick below or type your own)', maxlength: '40', value: C.model || '' });
   const sw = h('div', { class: 'swatches' }), typeTiles = h('div', { class: 'ptiles' });
   const brandSel = h('select', {}), modelSel = h('select', { class: 'modelsel' }), cfgSel = h('select', {});
-  const mSearch = h('input', { class: 'text', placeholder: 'Model name or model number: Galaxy S25, SM-S938B, iPhone17,2, 23127PN0CG, Pixel 10...', spellcheck: 'false', autocomplete: 'off' });
+  const mSearch = h('input', { class: 'text', placeholder: 'Model name or model number: Galaxy S25, SM-S938B, 23127PN0CG, Pixel 10...', spellcheck: 'false', autocomplete: 'off' });
   const gal = h('div', { class: 'mgal' }), pvBox = h('div', { class: 'pvbox' });
   let galN = 36, galKey = '';
   const specs = h('div', { class: 'specs' });

@@ -12,7 +12,8 @@ const INVOKE = new Set([
   'ua:generate', 'uamaker:make', 'uamaker:copy', 'uamaker:save', 'uamaker:clear', 'uamaker:recent', 'uamaker:update', 'uamaker:info', 'ualib:get', 'ualib:give', 'link:import', 'net:warm', 'ualib:add', 'ualib:del', 'ualib:update', 'ua:update', 'app:save', 'app:remove', 'bookmark:toggle', 'bookmark:remove', 'downloads:list', 'downloads:show',
   'vpn:save', 'vpn:remove', 'vpn:connect', 'vpn:check', 'lock:now', 'lock:unlock', 'lock:set',
   'links:list', 'links:del', 'links:clear', 'links:copy', 'links:save', 'cloud:save', 'cloud:catalog', 'cloud:launch', 'cloud:stop', 'proxy:test', 'proxy:parse', 'history:remove', 'trash:list', 'trash:restore', 'trash:purge', 'data:binAll', 'mac:list', 'mac:random', 'mac:set',
-  'cloud:ready', 'cloud:stopAll', 'cloud:update', 'cloud:renew', 'cloud:renewAll', 'cloud:tile', 'cloud:check', 'cloud:apps', 'cloud:appset'
+  'cloud:ready', 'cloud:stopAll', 'cloud:update', 'cloud:renew', 'cloud:renewAll', 'cloud:tile', 'cloud:check', 'cloud:apps', 'cloud:appset',
+  'phone:apps', 'phone:open', 'phone:remove', 'phone:setup', 'play:addApp'
 ]);
 const ON = new Set(['state', 'focus-url']);
 // NOTE: exposed as "tabnest" (not "api"): a page script that declares `const api`

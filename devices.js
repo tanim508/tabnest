@@ -83,10 +83,12 @@ for (const [oid, brand, name] of LEGACY) if (!used.has(oid)) {
   const same = CATALOG.find(c => c.brand === brand && (c.name === name || c.name.startsWith(name)));
   if (same) HIDDEN.push({ ...same, id: oid, hide: true });
 }
+// Android and Windows only
+for (const l of [CATALOG, HIDDEN]) for (let i = l.length - 1; i >= 0; i--) if (['iphone', 'ipad', 'mac'].includes(l[i].kind)) l.splice(i, 1);
 const ALL = CATALOG.concat(HIDDEN);
 const index = new Map(ALL.map(x => [x.id, x]));
 const byId = id => index.get(id) || null;
-const KINDS = { iphone: 'iPhone', android: 'Android phone', ipad: 'iPad', atab: 'Android tablet', windows: 'Windows PC', mac: 'Mac / MacBook' };
+const KINDS = { android: 'Android phone', atab: 'Android tablet', windows: 'Windows PC' };
 const BRANDS = {};
 for (const e of CATALOG) { const l = BRANDS[e.kind] || (BRANDS[e.kind] = []); if (!l.includes(e.brand)) l.push(e.brand); }
 for (const k in BRANDS) BRANDS[k].sort((a, b) => (a === 'Apple' ? -1 : b === 'Apple' ? 1 : a.localeCompare(b)));
