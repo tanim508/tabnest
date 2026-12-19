@@ -4,16 +4,17 @@ const { execFile, spawn } = require('child_process');
 const fs = require('fs'), path = require('path'), os = require('os');
 const { Readable } = require('stream'), { pipeline } = require('stream/promises');
 const list = s => s.split(',').map(x => x.split('='));
-const ANDROID = list('TikTok=com.zhiliaoapp.musically,Facebook=com.facebook.katana,YouTube=com.google.android.youtube,Instagram=com.instagram.android,WhatsApp=com.whatsapp,Messenger=com.facebook.orca,Telegram=org.telegram.messenger,X=com.twitter.android,Snapchat=com.snapchat.android,Chrome=com.android.chrome,Gmail=com.google.android.gm,Google Maps=com.google.android.apps.maps,Netflix=com.netflix.mediaclient,Spotify=com.spotify.music,imo=com.imo.android.imoim,bKash=com.bKash.customerapp');
+const ANDROID = list('TikTok=com.zhiliaoapp.musically,Facebook=com.facebook.katana,YouTube=com.google.android.youtube,Instagram=com.instagram.android,WhatsApp=com.whatsapp,Messenger=com.facebook.orca,Telegram=org.telegram.messenger,X=com.twitter.android,WhatsApp Business=com.whatsapp.w4b,Snapchat=com.snapchat.android,Chrome=com.android.chrome,Gmail=com.google.android.gm,Google Maps=com.google.android.apps.maps,Netflix=com.netflix.mediaclient,Spotify=com.spotify.music,imo=com.imo.android.imoim,bKash=com.bKash.customerapp');
 const WINDOWS = list('TikTok=9NH2GPH4JZS4,Facebook=9WZDNCRFJ2WL,Instagram=9NBLGGH5L9XT,WhatsApp=9NKSQGP7F2NH,Messenger=9WZDNCRF0083,Telegram=9NZTWSQNTD0S,Netflix=9WZDNCRFJ3TJ,Spotify=9NCBCSZSJRSB');
 
-const PINNED = ['TikTok', 'Facebook', 'Instagram', 'YouTube', 'X'];
-const FIXED = [['TikTok', 'com.zhiliaoapp.musically', 'com.ss.android.ugc.trill'], ['Facebook', 'com.facebook.katana'], ['YouTube', 'com.google.android.youtube'], ['Instagram', 'com.instagram.android'], ['X (Twitter)', 'com.twitter.android']];
+const PINNED = ['TikTok', 'Facebook', 'Instagram', 'YouTube', 'X', 'WhatsApp', 'WhatsApp Business']; // the 7 permanent apps: saved in Tab Nest Store, copied into every phone
+const PINNED_WIN = ['TikTok', 'Facebook', 'Instagram', 'YouTube', 'X']; // Windows PC apps that install by themselves (WhatsApp stays your choice)
+const FIXED = [['TikTok', 'com.zhiliaoapp.musically', 'com.ss.android.ugc.trill'], ['Facebook', 'com.facebook.katana'], ['YouTube', 'com.google.android.youtube'], ['Instagram', 'com.instagram.android'], ['X (Twitter)', 'com.twitter.android'], ['WhatsApp', 'com.whatsapp'], ['WhatsApp Business', 'com.whatsapp.w4b']];
 const FIXED_IDS = new Set(FIXED.flatMap(f => f.slice(1)));
 const first = l => [...l].sort((a, b) => PINNED.includes(b[0]) - PINNED.includes(a[0]));
 function create(dir) {
   const file = path.join(dir, 'real-apps.json');
-  let db = { avd: {}, win: [], lib: {}, winLib: {}, ver: {}, seeded: {}, pre: {}, gone: {} };
+  let db = { avd: {}, win: [], lib: {}, winLib: {}, ver: {}, seeded: {}, pre: {}, gone: {}, clones: {} };
   try { db = { ...db, ...JSON.parse(fs.readFileSync(file, 'utf8')) }; } catch {}
   const save = () => { try { fs.writeFileSync(file + '.tmp', JSON.stringify(db)); fs.renameSync(file + '.tmp', file); } catch {} };
   const run = (cmd, args, timeout = 20000) => new Promise((ok, no) => execFile(cmd, args, { timeout, windowsHide: true }, (e, out) => e ? no(e) : ok(String(out))));
@@ -196,7 +197,8 @@ function create(dir) {
     tweakAvd(name);
   }
   const avdList = async () => (await run(emu, ['-list-avds']).catch(() => '')).split(/\r?\n/).filter(x => /^[\w.-]+$/.test(x));
-  const defaultAvd = async () => { const l = await avdList(); return l.includes(AVD_NAME) ? AVD_NAME : l[0] || ''; };
+  const CLONE_PRE = 'Tabnest_Clone_'; // every cloned app lives in its own phone with this name
+  const defaultAvd = async () => { const l = (await avdList()).filter(x => !x.startsWith(CLONE_PRE)); return l.includes(AVD_NAME) ? AVD_NAME : l[0] || ''; };
   const starting = new Map();
   async function ensure(avd) { // the phone is running and booted (started without a window if needed)
     let s = await serial(avd).catch(() => null);
@@ -231,7 +233,7 @@ function create(dir) {
     async open(s, url) { // opens a link in the real app that owns it (TikTok link -> TikTok app), else the phone browser
       if (!/^(https?|market):\/\//i.test(url)) return;
       const host = (() => { try { return new URL(url).hostname.replace(/^(www|m|vm|vt)\./, ''); } catch { return ''; } })();
-      const map = { 'tiktok.com': 'com.zhiliaoapp.musically', 'youtube.com': 'com.google.android.youtube', 'youtu.be': 'com.google.android.youtube', 'instagram.com': 'com.instagram.android', 'facebook.com': 'com.facebook.katana', 'fb.watch': 'com.facebook.katana', 'x.com': 'com.twitter.android', 'twitter.com': 'com.twitter.android' };
+      const map = { 'tiktok.com': 'com.zhiliaoapp.musically', 'youtube.com': 'com.google.android.youtube', 'youtu.be': 'com.google.android.youtube', 'whatsapp.com': 'com.whatsapp', 'wa.me': 'com.whatsapp', 'instagram.com': 'com.instagram.android', 'facebook.com': 'com.facebook.katana', 'fb.watch': 'com.facebook.katana', 'x.com': 'com.twitter.android', 'twitter.com': 'com.twitter.android' };
       const pkg = Object.entries(map).find(([h]) => host === h || host.endsWith('.' + h));
       const has = pkg ? (await sh(s, 'pm', 'path', pkg[1])).includes('package:') || (await sh(s, 'pm', 'path', pkg[1] === 'com.zhiliaoapp.musically' ? 'com.ss.android.ugc.trill' : pkg[1])).includes('package:') : false;
       const p = pkg && has ? ((await sh(s, 'pm', 'path', pkg[1])).includes('package:') ? pkg[1] : 'com.ss.android.ugc.trill') : '';
@@ -246,8 +248,8 @@ function create(dir) {
       save(); return true;
     },
     apps: () => {
-      const fixed = FIXED.map(([name, ...ids]) => { const id = ids.find(i => Object.hasOwn(db.lib, i)); return { id: id || ids[0], name, fixed: true, saved: !!id }; });
-      return [...fixed, ...Object.entries(db.lib).filter(([id]) => !FIXED_IDS.has(id)).map(([id, name]) => ({ id, name }))];
+      const fixed = FIXED.map(([name, ...ids]) => { const id = ids.find(i => Object.hasOwn(db.lib, i)); return { id: id || ids[0], name, fixed: true, saved: !!id, icon: iconOf(id || ids[0]) }; });
+      return [...fixed, ...Object.entries(db.lib).filter(([id]) => !FIXED_IDS.has(id)).map(([id, name]) => ({ id, name, icon: iconOf(id) }))];
     },
     async installed(s, pkg) { return (await sh(s, 'pm', 'path', pkg)).includes('package:'); },
     async clone() { // another phone: same apps (the saved ones install by themselves), its own logins
@@ -257,6 +259,64 @@ function create(dir) {
     async fill(s) { await share(s); }
   };
 
+
+  // ---- Real app icons: the same icon the Play Store shows. Saved on this PC the first time an app is seen, then used everywhere. ----
+  let nimg = null; try { nimg = require('electron').nativeImage; } catch {}
+  const iconDir = path.join(dir, 'icons'), iconMem = new Map(), iconTry = new Map();
+  function iconOf(id) {
+    if (iconMem.has(id)) return iconMem.get(id);
+    try { const u = 'data:image/png;base64,' + fs.readFileSync(path.join(iconDir, id + '.png')).toString('base64'); iconMem.set(id, u); return u; } catch { return ''; }
+  }
+  async function fetchIcon(id) {
+    if (!PKG.test(id) || iconOf(id) || Date.now() - (iconTry.get(id) || 0) < 3600e3) return;
+    iconTry.set(id, Date.now());
+    try {
+      const html = await (await fetch('https://play.google.com/store/apps/details?id=' + id + '&hl=en')).text();
+      const m = /<meta property="og:image" content="([^"]+)"/.exec(html) || /itemprop="image" content="([^"]+)"/.exec(html);
+      if (!m) return;
+      const url = m[1].replace(/&amp;/g, '&').replace(/=[^=\/]*$/, '') + '=s256';
+      if (!/^https:\/\/[\w.-]+\.(googleusercontent|ggpht)\.com\//.test(url)) return;
+      const buf = Buffer.from(await (await fetch(url)).arrayBuffer());
+      let out = buf; const img = nimg ? nimg.createFromBuffer(buf) : null;
+      if (img && !img.isEmpty()) out = img.resize({ width: 96, height: 96, quality: 'best' }).toPNG();
+      if (out.length < 200) return;
+      fs.mkdirSync(iconDir, { recursive: true }); fs.writeFileSync(path.join(iconDir, id + '.png'), out);
+      iconMem.set(id, 'data:image/png;base64,' + out.toString('base64'));
+    } catch { /* offline or blocked: the app keeps its plain logo, tried again later */ }
+  }
+  async function fetchIcons() { for (const id of new Set([...FIXED.map(f => f[1]), ...Object.keys(db.lib)])) await fetchIcon(id); }
+  phone.icon = iconOf;
+
+  // ---- Cloner: another copy of any app = its own phone with the same app, nothing logged in. ----
+  // Real app = "WhatsApp"; copies = "WhatsApp 1", "WhatsApp 2" ... Closing the window keeps everything; deleting the clone clears it.
+  const cloneSlug = x => String(x).toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const appName = id => { const f = FIXED.find(x => x.slice(1).includes(id)); if (f) return f[0].replace(/\s*\(Twitter\)$/, ''); return db.lib[id] || nameOf(id); };
+  const canClone = id => PKG.test(id) && (FIXED_IDS.has(id) || Object.hasOwn(db.lib, id)) && fs.existsSync(path.join(dir, 'apks', id));
+  async function stopAvd(avd) {
+    const s = await serial(avd).catch(() => null);
+    if (s) await run(adb, ['-s', s, 'emu', 'kill'], 15000).catch(() => {});
+  }
+  Object.assign(phone, {
+    canClone, stopAvd,
+    async cloneApp(pkg) {
+      if (!canClone(pkg)) throw new Error('not saved');
+      const app = appName(pkg), used = new Set(Object.values(db.clones).filter(c => c.pkg === pkg).map(c => c.n));
+      let n = 1; while (used.has(n)) n++;
+      const avd = `${CLONE_PRE}${cloneSlug(app) || 'app'}_${n}`;
+      if (!(await avdList()).includes(avd)) await makeAvd(avd);
+      db.clones[avd] = { id: avd, pkg, app, n, avd, label: `${app} ${n}` };
+      save(); return db.clones[avd];
+    },
+    clones: () => Object.values(db.clones).sort((a, b) => a.app.localeCompare(b.app) || a.n - b.n).map(c => ({ id: c.id, pkg: c.pkg, app: c.app, n: c.n, label: c.label, icon: iconOf(c.pkg) })),
+    cloneGet: id => db.clones[id] || null,
+    async deleteClone(id) {
+      const c = db.clones[id]; if (!c) return false;
+      await stopAvd(c.avd); await sleep(3000);
+      await tool(AM, ['delete', 'avd', '-n', c.avd], '').catch(() => {});
+      try { fs.rmSync(path.join(avdHome(), c.avd + '.avd'), { recursive: true, force: true }); fs.rmSync(path.join(avdHome(), c.avd + '.ini'), { force: true }); } catch {}
+      delete db.clones[id]; delete db.seeded[c.avd]; save(); return true;
+    }
+  });
   // ---- Buttons inside real apps (Follow, Share ...): found on the screen like a person would, then tapped ----
   async function uiNodes(s) {
     const xml = await run(adb, ['-s', s, 'exec-out', 'uiautomator', 'dump', '/dev/tty'], 20000).catch(() => '');
@@ -280,7 +340,7 @@ function create(dir) {
   async function storeApps(avd) {
     const s = await serial(avd).catch(() => null);
     const pk = s ? new Set((await run(adb, ['-s', s, 'shell', 'pm', 'list', 'packages']).catch(() => '')).split(/\r?\n/).map(x => x.replace('package:', '').trim())) : new Set();
-    return Object.entries(db.lib).map(([id, name]) => ({ id, name, installed: pk.has(id) })).sort((a, b) => a.name.localeCompare(b.name));
+    return Object.entries(db.lib).map(([id, name]) => ({ id, name, icon: iconOf(id), installed: pk.has(id) })).sort((a, b) => a.name.localeCompare(b.name));
   }
   async function getApp(avd, id) {
     const s = await serial(avd).catch(() => null), box = path.join(dir, 'apks', id);
@@ -316,7 +376,7 @@ const q=location.search;async function L(){const a=await (await fetch('api/apps'
     }
     if (S.running || S.error || (S.done && S.msg && !fs.existsSync(adb))) return { needSetup: true, setup: { ...S }, apps: [] };
     if (!fs.existsSync(emu)) { startSetup(dev); return { needSetup: true, setup: { ...S }, apps: [] }; }
-    const avds = (await run(emu, ['-list-avds'])).split(/\r?\n/).filter(x => /^[\w.-]+$/.test(x));
+    const avds = (await run(emu, ['-list-avds'])).split(/\r?\n/).filter(x => /^[\w.-]+$/.test(x) && !x.startsWith(CLONE_PRE));
     if (!avds.length) { startSetup(dev); return { needSetup: true, setup: { ...S }, apps: [] }; }
     if (!avds.includes(db.avd[dev])) { db.avd[dev] = avds.includes(AVD_NAME) ? AVD_NAME : avds[0]; save(); } // the phone is chosen automatically
     const avd = db.avd[dev];
@@ -325,7 +385,7 @@ const q=location.search;async function L(){const a=await (await fetch('api/apps'
     if (avd) try { s = await serial(avd); if (s) pk = await run(adb, ['-s', s, 'shell', 'pm', 'list', 'packages']); } catch {}
     const have = new Set(pk.split(/\r?\n/).map(x => x.replace('package:', '')));
     if (s && pk) share(s); // in the background
-    return { avds, avd, on: !!s, apps: [['Play Store', 'com.android.vending'], ...first(ANDROID), ...Object.entries(db.lib).filter(([id]) => !ANDROID.some(a => a[1] === id)).map(([id, n]) => [n, id])].map(([n, id]) => ({ n, id, i: have.has(id), saved: fs.existsSync(path.join(dir, 'apks', id)), p: n === 'Play Store' || PINNED.includes(n) })) };
+    return { avds, avd, on: !!s, apps: [['Play Store', 'com.android.vending'], ...first(ANDROID), ...Object.entries(db.lib).filter(([id]) => !ANDROID.some(a => a[1] === id)).map(([id, n]) => [n, id])].map(([n, id]) => ({ n, id, i: have.has(id), saved: fs.existsSync(path.join(dir, 'apks', id)), icon: iconOf(id), p: n === 'Play Store' || PINNED.includes(n) })) };
   }
   async function act(dev, windows, op, id) {
     if (windows) {
@@ -359,7 +419,7 @@ const q=location.search;async function L(){const a=await (await fetch('api/apps'
   async function preinstall() {
     if (installing) return;
     installing = true;
-    for (const [n, id] of WINDOWS) if (PINNED.includes(n) && !db.win.includes(id) && !tried.has(id) && !db.pre[id]) {
+    for (const [n, id] of WINDOWS) if (PINNED_WIN.includes(n) && !db.win.includes(id) && !tried.has(id) && !db.pre[id]) {
       tried.add(id); db.pre[id] = 1; save();
       await act('', true, 'get', id).catch(() => {});
     }
@@ -375,10 +435,11 @@ const q=location.search;async function L(){const a=await (await fetch('api/apps'
   }
   // Saves newly downloaded apps from every running phone, even when the store page is closed.
   async function watch() {
-    if (!fs.existsSync(adb)) return;
+    if (!fs.existsSync(adb)) return fetchIcons();
     try { for (const s of (await run(adb, ['devices'])).match(/^emulator-\d+(?=\s+device)/gm) || []) await share(s); } catch { /* adb not ready */ }
+    fetchIcons();
   }
   return { state, act, phone, start() { setTimeout(async () => { if (os.totalmem() >= 8 * 1024 ** 3 && fs.existsSync(emu)) { const a = await defaultAvd().catch(() => ''); if (a) ensure(a).catch(() => {}); } }, 30000); // the phone starts with Tab Nest, so Play Store keeps the apps updated
-    setTimeout(watch, 5000); setInterval(watch, 30000); setTimeout(scanWindows, 15000); setInterval(scanWindows, 600000); setTimeout(updateWindows, 60000); setInterval(updateWindows, 3600000); } };
+    setTimeout(fetchIcons, 3000); setTimeout(watch, 5000); setInterval(watch, 30000); setTimeout(scanWindows, 15000); setInterval(scanWindows, 600000); setTimeout(updateWindows, 60000); setInterval(updateWindows, 3600000); } };
 }
 module.exports = { create };

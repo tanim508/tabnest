@@ -1,7 +1,7 @@
 {
   "name": "tabnest",
   "productName": "Tabnest",
-  "version": "2.5.0",
+  "version": "3.0.0",
   "description": "Multi-account desktop browser with isolated logins, per-account user agent and proxy, one-click clearing, Cloud Devices and a multi-video Play grid",
   "main": "main.js",
   "author": "tanim508",
@@ -15,7 +15,7 @@
     "electron-updater": "^6.3.9"
   },
   "devDependencies": {
-    "electron": "^45.7.0",
+    "electron": "^45.8.0",
     "electron-builder": "^26.0.0"
   },
   "build": {

@@ -1937,6 +1937,7 @@ dev('cdev:real', async ({ p }, op, id) => {
   try { return op === 'state' ? await real.state(p.id, win) : await real.act(p.id, win, str(op, 10), str(id, 80)); }
   catch (e) { return op === 'state' ? { error: 'চেক করা যায়নি', apps: [] } : 'কাজটা হয়নি: ' + str(e.message, 120); }
 });
+dev('cdev:clone', (_c, pkg, count) => cloneApps(pkg, count));
 dev('cdev:install', ({ p }, k) => appsMutate(p, 'install', str(k, 80)));
 dev('cdev:uninstall', ({ p }, k) => appsMutate(p, 'uninstall', str(k, 80)));
 dev('cdev:import', ({ p }, n, u) => appsMutate(p, 'import', str(n, 30), str(u, 300)));
@@ -2061,9 +2062,39 @@ handle('play:addApp', async urls => {
 handle('phone:remove', id => real ? real.phone.remove(str(id, 200)) : false);
 handle('phone:setup', () => real ? real.phone.setupStatus() : null);
 handle('phone:apps', () => real ? real.phone.apps() : []);
-handle('phone:open', async (pkg, clone) => {
+// Cloner: each copy of an app is its own phone window ("WhatsApp 1", "WhatsApp 2" ...), logged out, kept until it is deleted.
+async function cloneApps(pkg, count) {
   if (!real) return { error: 'wait' };
-  const avd = clone ? await real.phone.clone().catch(() => '') : await real.phone.defaultAvd();
+  if (!(await real.phone.defaultAvd())) return { error: 'setup', setup: real.phone.setup() };
+  pkg = str(pkg, 200);
+  if (!real.phone.canClone(pkg)) return { error: 'nosaved' }; // download the app once in the main phone first
+  const made = [];
+  for (let i = 0, n = Math.max(1, Math.min(10, Number(count) | 0 || 1)); i < n; i++) {
+    const c = await real.phone.cloneApp(pkg).catch(() => null);
+    if (!c) break;
+    made.push(c.label); openPhoneWindow(c.avd, '', c.pkg, c.label);
+  }
+  return made.length ? { ok: true, made } : { error: 'fail' };
+}
+handle('phone:clone', (pkg, count) => cloneApps(pkg, count));
+handle('phone:clones', () => real ? real.phone.clones() : []);
+function cloneOpen(id) {
+  const c = real && real.phone.cloneGet(str(id, 120)); if (!c) return false;
+  const open = [...phoneWins].find(w => !w.isDestroyed() && w.tnAvd === c.avd);
+  if (open) { if (open.isMinimized()) open.restore(); open.focus(); return true; }
+  openPhoneWindow(c.avd, '', c.pkg, c.label); return true;
+}
+async function cloneDelete(id) {
+  const c = real && real.phone.cloneGet(str(id, 120)); if (!c) return false;
+  for (const w of [...phoneWins]) if (w.tnAvd === c.avd && !w.isDestroyed()) w.destroy();
+  return real.phone.deleteClone(c.id);
+}
+handle('phone:cloneOpen', id => cloneOpen(id));
+handle('phone:cloneDelete', id => cloneDelete(id));
+handle('phone:open', async (pkg, clone) => {
+  if (clone) return cloneApps(pkg, 1);
+  if (!real) return { error: 'wait' };
+  const avd = await real.phone.defaultAvd();
   if (!avd) return { error: 'setup', setup: real.phone.setup() };
   const known = real.phone.apps().find(x => x.id === pkg);
   if (known && known.fixed && !known.saved) return (openPhoneWindow(avd, 'market://details?id=' + known.id, '', known.name), { ok: true }); // not downloaded yet: opens its Play Store page
@@ -2081,7 +2112,7 @@ ipcMain.handle('phoneview:start', async (e, avd, url, pkg) => {
   (async () => { // saved apps come into this phone by themselves; the link / app opens as soon as it can
     try {
       await real.phone.fill(s);
-      if (pkg) { for (let i = 0; i < 80 && !(await real.phone.installed(s, pkg)); i++) await sleep(3000); await real.phone.launch(s, pkg); }
+      if (pkg) { for (let i = 0; i < 80 && !(await real.phone.installed(s, pkg)); i++) { if (i % 10 === 0) await real.phone.getApp(avd, pkg).catch(() => {}); await sleep(3000); } await real.phone.launch(s, pkg); }
       else if (url) await real.phone.open(s, url);
     } catch {}
   })();
@@ -2108,13 +2139,23 @@ function openPhoneWindow(avd, url, pkg, label) {
   const w = new BrowserWindow({ x: wa.x + 4 + slot * (ww + 6), y: wa.y + 6 + row * 30, width: cw, height: ch, useContentSize: true, title, autoHideMenuBar: true, backgroundColor: '#0b0f17', webPreferences: { ...SAFE, preload: path.join(__dirname, 'phone-preload.js') } });
   try { w.setAspectRatio(0.45, { width: 66, height: 62 }); w.setMinimumSize(300, 520); } catch {}
   w.setMenuBarVisibility(false);
-  phoneWins.add(w); w.on('closed', () => phoneWins.delete(w));
+  w.tnAvd = avd;
+  phoneWins.add(w);
+  w.on('closed', () => {
+    phoneWins.delete(w);
+    if (real && /^Tabnest_Clone_/.test(avd) && ![...phoneWins].some(x => x.tnAvd === avd)) real.phone.stopAvd(avd).catch(() => {}); // frees RAM; logins and chats stay saved
+  });
   w.loadFile(path.join(__dirname, 'phoneview.html'), { query: { avd, url: url || '', pkg: pkg || '', title } }).catch(() => {});
 }
 ipcMain.handle('phoneview:store', async (e, id) => { if (!phoneSender(e) || !real || !phoneSerial.has(id)) throw new Error('Forbidden'); return real.phone.storeApps(phoneSerial.get(id)); });
 ipcMain.handle('phoneview:get', async (e, id, pkg) => { if (!phoneSender(e) || !real || !phoneSerial.has(id)) throw new Error('Forbidden'); return real.phone.getApp(phoneSerial.get(id), str(pkg, 200)); });
 ipcMain.handle('phoneview:launch', async (e, id, pkg) => { if (!phoneSender(e) || !real || !phoneSerial.has(id)) throw new Error('Forbidden'); await real.phone.launch(id, str(pkg, 200)); return true; });
 ipcMain.handle('phoneview:storeweb', async (e, id) => { if (!phoneSender(e) || !real || !phoneSerial.has(id)) throw new Error('Forbidden'); const u = real.phone.storeWebUrl(phoneSerial.get(id)); if (u) await real.phone.open(id, u); return !!u; });
+ipcMain.handle('phoneview:apps', e => { if (!phoneSender(e) || !real) throw new Error('Forbidden'); return real.phone.apps().filter(a => real.phone.canClone(a.id)); });
+ipcMain.handle('phoneview:clones', e => { if (!phoneSender(e) || !real) throw new Error('Forbidden'); return real.phone.clones(); });
+ipcMain.handle('phoneview:clone', (e, pkg, count) => { if (!phoneSender(e)) throw new Error('Forbidden'); return cloneApps(pkg, count); });
+ipcMain.handle('phoneview:cloneopen', (e, id) => { if (!phoneSender(e)) throw new Error('Forbidden'); return cloneOpen(id); });
+ipcMain.handle('phoneview:clonedel', (e, id) => { if (!phoneSender(e)) throw new Error('Forbidden'); return cloneDelete(id); });
 ipcMain.handle('phoneview:top', e => { if (!phoneSender(e)) throw new Error('Forbidden'); const w = BrowserWindow.fromWebContents(e.sender); if (!w || w.isDestroyed()) return false; w.setAlwaysOnTop(!w.isAlwaysOnTop()); return w.isAlwaysOnTop(); });
 ipcMain.handle('phoneview:popout', (e, avd, label) => { if (!phoneSender(e)) throw new Error('Forbidden'); openPhoneWindow(str(avd, 80), '', '', str(label, 80)); return true; });
 handle('play:remove', id => { const t = play.tiles.get(id); if (t) { if (play.focusId === t.id) play.focusId = null; destroyTile(t); if (!play.tiles.size) { play.profileId = null; setAuto(0); } push(); } });

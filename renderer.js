@@ -1065,16 +1065,19 @@ function buildApp() {
     [['auto', 'Account UA'], ['android', 'Android'], ['iphone', 'iPhone'], ['desktop', 'Computer']].map(([v, l]) => h('button', { 'data-v': v, onclick: () => tn.invoke('settings:set', 'appDevice', v) }, l)));
   const note = h('p', { class: 'hint' });
   const grid = h('div', { class: 'appgrid' });
+  const cgrid = h('div', { class: 'appgrid' }), clab = h('div', { class: 'label hidden' }, 'My clones');
   const closeAll = h('button', { class: 'btn danger', onclick: () => tn.invoke('apps:closeAll') }, ic('close', 14), h('span', {}, 'Close all apps'));
   const viewer = h('div', { class: 'appviewer hidden' });
   const page = h('div', { class: 'page' },
     h('div', { class: 'pagehead' }, h('div', { class: 'bigicon sm' }, ic('phone', 24)), h('div', { class: 'grow' }, h('h2', {}, 'Apps'), h('p', { class: 'hint' }, 'Real Android apps from your cloud phone. Every app you download in the phone shows here by itself. Press an app to open it, press + for another copy of it.')),
+      h('button', { class: 'btn', title: 'Make another copy of any app', onclick: () => clonerModal(false) }, ic('plus', 15), h('span', {}, 'Cloner')),
+      h('button', { class: 'btn', title: 'Make many copies of one app at once', onclick: () => clonerModal(true) }, ic('plus', 15), h('span', {}, 'Multi Cloner')),
       h('button', { class: 'btn primary', onclick: () => tn.invoke('phone:open', '', false).then(phoneResult)  }, ic('phone', 15), h('span', {}, 'Phone'))),
     h('div', { class: 'appbar' }, h('label', { class: 'hint' }, 'Account'), acc, h('label', { class: 'hint' }, 'Open as'), seg, h('span', { class: 'grow' }), closeAll),
-    note, grid,
+    note, grid, clab, cgrid,
     h('p', { class: 'hint' }, 'Open apps stay in the bar on top. Press Apps there to come back to this list without closing them. Each app has back, reload, home, zoom, mute and a user agent switch.'));
   $('#app').replaceChildren(viewer, page);
-  appBuilt = { acc, seg, note, grid, closeAll, viewer, page };
+  appBuilt = { acc, seg, note, grid, cgrid, clab, closeAll, viewer, page };
 }
 // The bar above an open app: open apps, navigation, user agent, zoom, sound
 function drawAppBar(viewer, cur) {
@@ -1103,7 +1106,7 @@ function drawAppBar(viewer, cur) {
 }
 function updateApp() {
   if (!appBuilt) buildApp();
-  const { acc, seg, note, grid, closeAll, viewer, page } = appBuilt;
+  const { acc, seg, note, grid, cgrid, clab, closeAll, viewer, page } = appBuilt;
   const cur = S.openApps.find(a => a.id === S.activeAppId);
   viewer.classList.toggle('hidden', !cur); page.classList.toggle('hidden', !!cur);
   if (cur) {
@@ -1127,24 +1130,57 @@ function updateApp() {
   note.textContent = '';
   if (!ui.phoneAt || Date.now() - ui.phoneAt > 4000) {
     ui.phoneAt = Date.now();
+    tn.invoke('phone:clones').then(c => { const j = JSON.stringify(c); if (j !== ui.cloneJ) { ui.cloneJ = j; ui.clones = c; appSig = ''; if (S.mode === 'app') updateApp(); } }).catch(() => {});
     tn.invoke('phone:apps').then(l => { const j = JSON.stringify(l); if (j !== ui.phoneJ) { ui.phoneJ = j; ui.phoneApps = l; appSig = ''; if (S.mode === 'app') updateApp(); } }).catch(() => {});
   }
   const open = k => { const own = (S.apps.find(a => a.key === k) || {}).pid; return S.openApps.find(a => a.key === k && a.pid === (own || ui.appAcc)); };
-  const sig = JSON.stringify([ui.phoneJ || '']);
+  const sig = JSON.stringify([ui.phoneJ || '', ui.cloneJ || '']);
   if (sig === appSig) return;
   appSig = sig;
   const apps = ui.phoneApps || [];
-  const openIt = (id, clone) => tn.invoke('phone:open', id, clone).then(phoneResult);
+  const openIt = (id, clone) => tn.invoke('phone:open', id, clone).then(r => clone ? cloneResult(r) : phoneResult(r));
+  const clones = ui.clones || [];
+  clab.classList.toggle('hidden', !clones.length);
+  cgrid.replaceChildren(...clones.map(c => {
+    const lg = BR ? BR.appIcon(c, 58) : null;
+    return h('div', { class: 'appcard' },
+      h('button', { class: 'appmain', title: `Open ${c.label}`, onclick: () => tn.invoke('phone:cloneOpen', c.id) },
+        lg ? h('span', { class: 'appico plain' }, lg) : h('span', { class: 'appico', style: 'background:#6f8cff;color:#0b0f17' }, c.label.slice(0, 2)),
+        h('span', { class: 'appn' }, c.label), h('span', { class: 'apps' }, 'Clone | tap to open')),
+      h('button', { class: 'appx appdel', title: 'Delete this clone and clear everything in it', onclick: async () => { if (await ask(`Delete \"${c.label}\"? Its logins and chats are cleared for ever.`, 'Delete', true)) { await tn.invoke('phone:cloneDelete', c.id); ui.cloneJ = ''; ui.phoneAt = 0; appSig = ''; updateApp(); } } }, ic('trash', 14)));
+  }));
   if (!apps.length) { grid.replaceChildren(h('p', { class: 'hint' }, 'No apps yet. Press Phone, open Play Store in the phone and download an app. It comes here by itself, and stays here even if you delete the cloud device.')); return; }
   grid.replaceChildren(...apps.map(a => {
-    const keys = [a.name.toLowerCase().replace(/[^a-z0-9]/g, ''), a.name.toLowerCase().split(' ')[0], 'twitter'], key = BR && keys.find(k => BR.has(k) && (k !== 'twitter' || /^x/i.test(a.name))), logo = key ? BR.brandIcon(key, 58) : null;
+    const keys = [a.name.toLowerCase().replace(/[^a-z0-9]/g, ''), a.name.toLowerCase().split(' ')[0], 'twitter'], key = BR && keys.find(k => BR.has(k) && (k !== 'twitter' || /^x/i.test(a.name))), logo = BR ? BR.appIcon(a, 58) : (key ? BR.brandIcon(key, 58) : null);
     return h('div', { class: 'appcard' },
       h('button', { class: 'appmain', title: `Open ${a.name}`, onclick: () => openIt(a.id, false) },
         logo ? h('span', { class: 'appico plain' }, logo) : h('span', { class: 'appico', style: 'background:#6f8cff;color:#0b0f17' }, a.name.slice(0, 2)),
         h('span', { class: 'appn' }, a.name), h('span', { class: 'apps' }, a.fixed && !a.saved ? 'Tap to download' : 'Tap to open')),
-      h('button', { class: 'appx', title: 'Open another copy of this app', onclick: () => openIt(a.id, true) }, ic('plus', 14)),
+      h('button', { class: 'appx', title: 'Clone this app (a new copy with a fresh login)', onclick: () => openIt(a.id, true) }, ic('plus', 14)),
       a.fixed ? null : h('button', { class: 'appx appdel', title: 'Remove this app from Tab Nest Store', onclick: async () => { if (await ask(`Remove \"${a.name}\" from Tab Nest Store? It stays in the phones that already have it.`, 'Remove', true)) { await tn.invoke('phone:remove', a.id); ui.phoneAt = 0; ui.phoneJ = ''; appSig = ''; updateApp(); } } }, ic('trash', 14)));
   }));
+}
+
+function cloneResult(r) {
+  if (r && r.ok) { ui.phoneAt = 0; ui.cloneJ = ''; return toast('Cloning: ' + r.made.join(', ')); }
+  if (r && r.error === 'nosaved') return toast('Open this app once in the Phone and download it first, then clone it');
+  if (r && r.error) return r.error === 'setup' ? phoneResult(r) : toast('Could not clone. Please try again');
+}
+// Cloner: pick any app, get another copy (own login). Multi Cloner: many copies at once. The copies open on screen as phone windows.
+async function clonerModal(multi) {
+  const apps = (await tn.invoke('phone:apps').catch(() => [])).filter(a => !a.fixed || a.saved);
+  if (!apps.length) return toast('No saved apps yet. Open Phone and download the app first');
+  const sel = h('select', {}, apps.map(a => h('option', { value: a.id }, a.name)));
+  const cnt = h('input', { class: 'text', type: 'number', min: '1', max: '10', value: '2', style: 'width:90px' });
+  const go = async n => { closeModal(); cloneResult(await tn.invoke('phone:clone', sel.value, n)); };
+  if (multi) return openModal('Multi Cloner', h('div', { class: 'stack' },
+    h('div', { class: 'field' }, h('label', {}, 'App'), sel), h('div', { class: 'field' }, h('label', {}, 'How many copies (1 to 10)'), cnt),
+    h('p', { class: 'hint' }, 'Every copy opens on screen as its own phone: WhatsApp 1, WhatsApp 2 ... each with a fresh login.'),
+    h('button', { class: 'btn primary', onclick: () => go(Math.max(1, Math.min(10, Number(cnt.value) || 1))) }, 'Clone')));
+  openModal('Cloner', h('div', { class: 'stack' },
+    ...apps.map(a => { const lg = BR ? BR.appIcon(a, 36) : null;
+      return h('div', { class: 'row' }, lg || h('span', {}), h('b', { class: 'grow' }, a.name), h('button', { class: 'btn primary', onclick: async () => { closeModal(); cloneResult(await tn.invoke('phone:clone', a.id, 1)); } }, 'Clone')); }),
+    h('p', { class: 'hint' }, 'The copy opens on screen as "App 1", "App 2" ... with nothing logged in. Closing its window keeps it. Delete it from the Apps page to clear it.')));
 }
 
 // Phone setup: started by the person's first press, progress is shown until it ends.

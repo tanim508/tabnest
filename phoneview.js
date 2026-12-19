@@ -59,7 +59,7 @@ const st = document.getElementById('store'), sl = document.getElementById('sl');
 async function loadStore() {
   let a = []; try { a = await tnPhone.store(id); } catch {}
   sl.replaceChildren(...(a.length ? a : [{ name: 'এখনও কোনো অ্যাপ সেভ হয়নি', none: 1 }]).map(x => {
-    const r = document.createElement('div'); r.className = 'row'; const n = document.createElement('b'); n.textContent = x.name; r.append(n);
+    const r = document.createElement('div'); r.className = 'row'; const n = document.createElement('b'); n.textContent = x.name; if (!x.none && window.TNBrand) { const l = TNBrand.appIcon(x, 30); if (l) r.append(l); } r.append(n);
     if (!x.none) { const b = document.createElement('button'); b.textContent = x.installed ? 'Open' : 'Get';
       b.onclick = async () => { b.disabled = true; if (x.installed) await tnPhone.launch(id, x.id); else { b.textContent = '...'; await tnPhone.get(id, x.id); loadStore(); } setTimeout(() => { b.disabled = false; }, 1500); };
       r.append(b); }
@@ -70,3 +70,20 @@ document.getElementById('storeb').onclick = () => { st.classList.toggle('on'); i
 document.getElementById('sx').onclick = () => st.classList.remove('on');
 document.getElementById('sw').onclick = () => tnPhone.storeWeb(id);
 boot();
+
+// Cloner: always inside every phone window. Any saved app can be copied; each copy is its own phone (WhatsApp 1, WhatsApp 2 ...).
+const cl = document.getElementById('cl'), cs = document.getElementById('cs'), cn = document.getElementById('cn');
+const logoOf = (name, icon) => { const l = window.TNBrand && TNBrand.appIcon({ name, icon }, 30); if (l) return l; const s = document.createElement('span'); s.className = 'ph'; s.textContent = String(name).slice(0, 1).toUpperCase(); return s; };
+async function loadCloner() {
+  let apps = [], cls = []; try { apps = await tnPhone.apps(); cls = await tnPhone.clones(); } catch {}
+  const rows = [];
+  const mk = (name, icon, ...btns) => { const r = document.createElement('div'); r.className = 'row'; const n = document.createElement('b'); n.textContent = name; r.append(logoOf(name, icon), n, ...btns); return r; };
+  const btn = (t, fn, c) => { const b = document.createElement('button'); b.textContent = t; if (c) b.className = c; b.onclick = async () => { b.disabled = true; try { await fn(); } catch {} setTimeout(() => { b.disabled = false; loadCloner(); }, 800); }; return b; };
+  if (!apps.length) rows.push(Object.assign(document.createElement('p'), { textContent: 'এখনও কোনো অ্যাপ সেভ হয়নি। আগে ফোনে অ্যাপ ডাউনলোড করুন।' }));
+  for (const a of apps) rows.push(mk(a.name, a.icon, btn('Clone', () => tnPhone.clone(a.id, Math.max(1, Math.min(10, Number(cn.value) || 1))))));
+  if (cls.length) { const h = document.createElement('b'); h.textContent = 'My clones'; h.style.cssText = 'display:block;margin:12px 0 4px'; rows.push(h); }
+  for (const c of cls) rows.push(mk(c.label, c.icon, btn('Open', () => tnPhone.cloneOpen(c.id)), btn('Delete', () => confirm('Delete ' + c.label + '? Everything in it is cleared.') ? tnPhone.cloneDel(c.id) : 0, 'del')));
+  cs.replaceChildren(...rows);
+}
+document.getElementById('clonerb').onclick = () => { cl.classList.toggle('on'); if (cl.classList.contains('on')) loadCloner(); };
+document.getElementById('cx').onclick = () => cl.classList.remove('on');

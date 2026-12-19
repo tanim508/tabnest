@@ -4,7 +4,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 // The home screen and Tab Nest Store of a Cloud device (local pages) may talk to the app; main.js checks who is calling again.
 if (location.protocol === 'file:' && /\/(clouddevice|cloudstore|cloudreal)\.html$/.test(location.pathname)) {
-  const DEV = new Set(['cdev:state', 'cdev:real', 'cdev:install', 'cdev:uninstall', 'cdev:import', 'cdev:go', 'cdev:browser']);
+  const DEV = new Set(['cdev:state', 'cdev:real', 'cdev:install', 'cdev:uninstall', 'cdev:import', 'cdev:go', 'cdev:browser', 'cdev:clone']);
   contextBridge.exposeInMainWorld('tnDevice', { invoke: (ch, ...a) => DEV.has(ch) ? ipcRenderer.invoke(ch, ...a) : Promise.reject(new Error('blocked')) });
 }
 let fingerprintGuard = true, hw = null;
