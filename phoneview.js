@@ -8,9 +8,13 @@ let id = '', W = 0, H = 0;
 const say = t => { msg.textContent = t || ''; msg.style.display = t ? '' : 'none'; };
 
 async function boot() {
-  for (;;) {
-    try { say('ফোন চালু হচ্ছে… (প্রথমবার কয়েক মিনিট লাগতে পারে)'); id = (await tnPhone.start(P.get('avd'), P.get('url'), P.get('pkg'))).id; break; }
-    catch (e) { say('ফোন চালু হয়নি। আবার চেষ্টা হচ্ছে… (আগে অটো সেটআপ শেষ হতে দিন)'); await sleep(6000); }
+  for (let n = 0; ; n++) {
+    try { say('ফোন চালু হচ্ছে… (প্রথমবার কয়েক মিনিট লাগতে পারে)'); id = (await tnPhone.start(P.get('avd'), P.get('url'), P.get('pkg'), P.get('via'))).id; break; }
+    catch (e) {
+      // not started yet: show what is happening (download progress, or the real reason it cannot start)
+      let t = 'ফোন চালু হচ্ছে…'; try { const st = await tnPhone.status(); t = st.error || (st.running ? st.msg : '') || st.startError || st.msg || t; } catch {}
+      say(t + (n ? '' : '')); await sleep(4000);
+    }
   }
   loop();
 }
@@ -59,7 +63,7 @@ const st = document.getElementById('store'), sl = document.getElementById('sl');
 async function loadStore() {
   let a = []; try { a = await tnPhone.store(id); } catch {}
   sl.replaceChildren(...(a.length ? a : [{ name: 'এখনও কোনো অ্যাপ সেভ হয়নি', none: 1 }]).map(x => {
-    const r = document.createElement('div'); r.className = 'row'; const n = document.createElement('b'); n.textContent = x.name; if (!x.none && window.TNBrand) { const l = TNBrand.appIcon(x, 30); if (l) r.append(l); } r.append(n);
+    const r = document.createElement('div'); r.className = 'row'; const n = document.createElement('b'); n.textContent = x.name; if (!x.none && window.TNBrand) { const l = TNBrand.appIcon(x, 52); if (l) r.append(l); else { const f = document.createElement('span'); f.className = 'ph'; f.textContent = String(x.name).slice(0, 1).toUpperCase(); r.append(f); } } r.append(n);
     if (!x.none) { const b = document.createElement('button'); b.textContent = x.installed ? 'Open' : 'Get';
       b.onclick = async () => { b.disabled = true; if (x.installed) await tnPhone.launch(id, x.id); else { b.textContent = '...'; await tnPhone.get(id, x.id); loadStore(); } setTimeout(() => { b.disabled = false; }, 1500); };
       r.append(b); }

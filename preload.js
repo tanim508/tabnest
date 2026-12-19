@@ -6,7 +6,7 @@ const INVOKE = new Set([
   'profile:save', 'profile:select', 'profile:delete',
   'tab:new', 'app:open', 'apps:closeAll', 'suggest', 'tab:close', 'tab:select', 'tab:go', 'tab:device', 'nav',
   'history:list', 'clear', 'clear:site', 'settings:set',
-  'update:check', 'update:install', 'update:open', 'update:all',
+  'update:check', 'update:install', 'update:open', 'update:all', 'update:full',
   'play:add', 'play:remove', 'play:clear', 'play:layout', 'play:ctl', 'play:mobile', 'play:focus', 'play:go', 'play:nav', 'play:ua', 'app:show', 'app:ctl', 'panel:open', 'tpanel:open', 'link:list', 'link:add', 'link:login', 'link:logout', 'email:list', 'email:add', 'email:login', 'email:pass', 'email:account', 'email:remove',
   'ext:add', 'ext:remove',
   'ua:generate', 'uamaker:make', 'uamaker:copy', 'uamaker:save', 'uamaker:clear', 'uamaker:recent', 'uamaker:update', 'uamaker:info', 'ualib:get', 'ualib:give', 'link:import', 'net:warm', 'ualib:add', 'ualib:del', 'ualib:update', 'ua:update', 'app:save', 'app:remove', 'bookmark:toggle', 'bookmark:remove', 'downloads:list', 'downloads:show',

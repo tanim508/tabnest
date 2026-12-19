@@ -45,7 +45,7 @@
   }
   const cbtn = (ic, label, a, cls = '') => { const b = el('button', 'cbtn ' + cls, icon(ic), el('span', '', txt(label))); b.dataset.need = '1'; b.onclick = () => act(a, label); return b; };
   const card = (ic, title, ...kids) => { const h3 = el('h3', '', icon(ic), txt(title), el('span', 'chev', icon('down'))); const body = el('div', 'cbody', ...kids); const s = el('section', 'card2', h3, body); h3.onclick = () => s.classList.toggle('shut'); return s; };
-  const tgl = (ic, title, sub, key) => { const i = el('input'); i.type = 'checkbox'; i.dataset.key = key; const l = el('label', 'tgl', i, icon(ic), el('span', 'tx', el('b', '', txt(title)), el('small', '', txt(sub))), el('span', 'sw')); return { node: l, input: i }; };
+  const tgl = (ic, title, sub, key) => { const i = el('input'); i.type = 'checkbox'; i.dataset.key = key; const l = el('label', 'tgl', i, icon(ic), el('span', 'tx', el('b', '', txt(title)), el('small', '', txt(sub))), el('span', 'tsw')); return { node: l, input: i }; };
 
   /* ---------- build once ---------- */
   const root = $('#root');
@@ -85,6 +85,30 @@
     el('div', 'grid4', cbtn('heart', 'Like', 'like', 'like'), cbtn('heartx', 'Unlike', 'unlike'), cbtn('uplus', 'Follow', 'follow', 'follow'), cbtn('uminus', 'Unfollow', 'unfollow')),
     el('div', 'grid3', cbtn('share', 'Open share', 'share'), cbtn('copy', 'Share + copy link', 'sharecopy', 'yellow'), cbtn('link', 'Copy link', 'copy')),
     el('p', 'hint2', txt('Yellow = the site\u2019s own Copy link button (TikTok\u2019s yellow one). Plain Copy link copies the video address. Follow skips an account that was followed before.'))));
+
+  // 4b. log in to the account of one app video
+  const lgMethod = el('select'); for (const [v, l] of [['password', 'Email / username + password'], ['google', 'Continue with Google']]) lgMethod.append(Object.assign(el('option'), { value: v, textContent: l }));
+  const lgUser = Object.assign(el('input'), { type: 'text', placeholder: 'Email or username', autocomplete: 'off', spellcheck: false });
+  const lgPass = Object.assign(el('input'), { type: 'password', placeholder: 'Password', autocomplete: 'off' });
+  const lgCode = Object.assign(el('input'), { type: 'text', placeholder: 'Code (only when the app asks)', autocomplete: 'off', inputMode: 'numeric' });
+  const lgGo = el('button', 'cbtn good', icon('check'), el('span', '', txt('Log in')));
+  const lgMsg = el('p', 'hint2', txt(''));
+  const lgSel = () => st.tiles.filter(t => t.live && picked.has(t.id));
+  lgGo.onclick = async () => {
+    const sel = lgSel();
+    if (target !== 'sel' || sel.length !== 1 || !sel[0].app) return lgMsg.textContent = 'Select exactly one app video above (Selected 1). It does not work with All videos.';
+    lgMsg.textContent = 'Logging in... watch the phone screen. This can take up to a minute.'; lgGo.disabled = true;
+    const r = await cp.invoke('cp:login', [sel[0].id], { method: lgMethod.value, user: lgUser.value, pass: lgPass.value, code: lgCode.value }).catch(() => null);
+    lgGo.disabled = false; lgMsg.textContent = r ? r.msg : 'The main window did not answer.';
+    lgPass.value = ''; // the password is not kept here after it is used
+  };
+  lgMethod.onchange = () => { lgPass.disabled = lgMethod.value === 'google'; lgPass.placeholder = lgPass.disabled ? 'Not needed for Google' : 'Password'; };
+  const lgCard = card('uplus', 'Log in to the app account',
+    el('div', 'field2', el('span', 'lbl', txt('How')), lgMethod), lgUser, lgPass, lgCode,
+    el('div', 'row2', lgGo), lgMsg,
+    el('p', 'hint2', txt('Only for ONE app video: press Selected, tick one video, then log in here. Nothing is saved: the email, password and code are used once and cleared.')));
+  root.append(lgCard);
+  function loginSync() { const sel = lgSel(), ok = target === 'sel' && sel.length === 1 && !!sel[0].app; lgGo.disabled = !ok; lgCard.classList.toggle('dim', !ok); if (!ok && !lgMsg.dataset.busy) lgMsg.textContent = 'Select exactly one app video (Selected 1) to log in. Not available for All videos.'; }
 
   // 5. automation
   const sec = el('input'); sec.type = 'number'; sec.min = 5; sec.max = 3600; sec.step = 1; sec.value = 5;
@@ -245,6 +269,7 @@
     $('#pin').classList.toggle('on', !!s.pinned);
     { const run = !!(s.cmd && s.cmd.running); cmdBtn.replaceChildren(icon(run ? 'stop' : 'play'), txt(run ? 'Stop command' : 'Run command')); cmdBtn.classList.toggle('stop', run); cmdBtn.disabled = !run && !cmdOn.checked; cmdBox.disabled = !cmdOn.checked && !run; }
     segAll.classList.toggle('on', target === 'all'); segSel.classList.toggle('on', target === 'sel'); segSel.textContent = `Selected ${picked.size}`;
+    loginSync();
     const none = !s.tiles.some(t => t.live);
     for (const b of all()) b.disabled = none;
     // controls the person is not typing in follow the real state

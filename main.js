@@ -668,8 +668,18 @@ function createTabWindow(tab, device) {
   bw.loadFile(path.join(UI_DIR, 'tabwin.html')).catch(() => {});
   fit();
 }
+function openRealPhone(p, url) { // the phone-shaped window (own screen, Play Store, Cloner), one per device
+  (async () => {
+    const avd = (real && (db_avdOf(p) || await real.phone.defaultAvd())) || '';
+    const old = [...phoneWins].find(w => !w.isDestroyed() && w.tnDev === p.id);
+    if (old) { if (old.isMinimized()) old.restore(); old.focus(); return; }
+    openPhoneWindow(avd, url && isWeb(url) ? url : '', '', p.name, p.id);
+  })().catch(() => {});
+}
+const db_avdOf = p => (real && real.phone.avdOf) ? real.phone.avdOf(p.id) : '';
 function openTab(pid, url, opts = {}) {
   if (locked || !store.profiles.find(p => p.id === pid)) return;
+  { const pr = store.profiles.find(p => p.id === pid); if (pr && isReal(pr) && real && !opts.app && !opts.external) return openRealPhone(pr, url); }
   const appDef = opts.app && getApp(opts.app);
   const embed = !!appDef; // an app opens inside the main window, not in a separate one
   const hasMain = [...tabs.values()].some(t => t.profileId === pid && !t.win && !t.embed);
@@ -861,9 +871,9 @@ function loadTile(t) {
   queue.push(t); pump();
 }
 // App View: a tile that shows a real phone app (running in the Android phone inside Tab Nest) instead of a web page.
-function addAppTile(url) {
+function addAppTile(url, pkg) {
   const id = crypto.randomUUID();
-  play.tiles.set(id, { id, profileId: null, app: true, avd: '', view: null, url, title: 'Phone app', loading: false, muted: false, rect: null, attached: false, seen: 0 });
+  play.tiles.set(id, { id, profileId: null, app: true, pkg: pkg || '', avd: '', view: null, url, title: 'Phone app', loading: false, muted: false, rect: null, attached: false, seen: 0 });
   return id;
 }
 async function loadAppTile(t) {
@@ -872,33 +882,38 @@ async function loadAppTile(t) {
   try { t.avd = t.avd || (real ? await real.phone.defaultAvd() : ''); } catch {}
   if (t.view !== view) return;
   let host = ''; try { host = new URL(t.url).hostname.replace(/^www\./, ''); } catch {}
-  t.title = 'Phone app: ' + (host || 'app');
-  view.webContents.loadFile(path.join(__dirname, 'phoneview.html'), { query: { avd: t.avd, url: t.url, tile: '1' } }).catch(() => {});
+  t.title = 'Phone app: ' + ((t.pkg && real && real.phone.nameOf(t.pkg)) || host || 'app');
+  view.webContents.loadFile(path.join(__dirname, 'phoneview.html'), { query: { avd: t.avd, url: t.url, via: t.pkg || '', tile: '1' } }).catch(() => {});
   push();
 }
 // Control panel -> phone. Returns true when the phone did it.
+function appPkgOf(t) { // the app this video tile belongs to
+  if (t.pkg) return t.pkg;
+  let h = ''; try { h = new URL(t.url).hostname; } catch {}
+  return /tiktok/.test(h) ? 'com.zhiliaoapp.musically' : /youtu/.test(h) ? 'com.google.android.youtube' : /instagram/.test(h) ? 'com.instagram.android' : /facebook|fb\.watch/.test(h) ? 'com.facebook.katana' : '';
+}
 async function appTileAct(t, act) {
   if (!real) return false;
   const s = await real.phone.ensure(t.avd).catch(() => null); if (!s) return false;
-  const P = real.phone, cx = 360, y1 = 1120, y2 = 480;
+  const P = real.phone, sz = await P.size(s), W = sz.w, H = sz.h, cx = W / 2, y1 = H * 0.74, y2 = H * 0.26, my = H * 0.5;
   const dbl = async (x, y) => { await P.tap(s, x, y); await sleep(70); await P.tap(s, x, y); };
   if (act === 'play') await P.key(s, 126); else if (act === 'pause') await P.key(s, 127); else if (act === 'toggle') await P.key(s, 85);
-  else if (act === 'next' || act === 'scroll') await P.swipe(s, cx, y1, cx, y2, 220);
-  else if (act === 'prev') await P.swipe(s, cx, y2, cx, y1, 220);
-  else if (act === 'like') { if (!await P.button(s, /^(like|like video|like this video|পছন্দ)$/i, /liked|unlike/i)) await dbl(cx, 800); }
-  else if (act === 'unlike') { if (!await P.button(s, /(liked|unlike|remove like)/i)) await dbl(cx, 800); }
+  else if (act === 'next' || act === 'scroll') await P.drag(s, cx, y1, cx, y2, 260);
+  else if (act === 'prev') await P.drag(s, cx, y2, cx, y1, 260);
+  else if (act === 'like') { if (!await P.button(s, /^(like|like video|like this video|পছন্দ)$/i, /liked|unlike/i)) await dbl(cx, my); }
+  else if (act === 'unlike') { if (!await P.button(s, /(liked|unlike|remove like)/i)) await dbl(cx, my); }
   else if (act === 'follow') { if (!await P.button(s, /^(follow|follow back|ফলো)$/i)) return false; }
   else if (act === 'unfollow') { if (!await P.button(s, /^(following|ফলোয়িং)$/i)) return false; await sleep(600); await P.button(s, /^(unfollow|unfollow\b.*)$/i); }
-  else if (act === 'share') { if (!await P.button(s, /share/i)) return false; }
-  else if (act === 'sharecopy') { if (!await P.button(s, /share/i)) return false; await sleep(1200); if (!await P.button(s, /copy link|copy url|লিংক কপি/i)) { await P.key(s, 4); return false; } }
+  else if (act === 'share') { if (!await P.button(s, /share/i)) await P.rail(s, appPkgOf(t), 'share'); }
+  else if (act === 'sharecopy') { if (!await P.button(s, /share/i)) await P.rail(s, appPkgOf(t), 'share'); await sleep(1500); if (!await P.button(s, /copy link|copy url|লিংক কপি/i)) { await P.key(s, 4); return false; } }
   else if (act.startsWith('speed:')) { // apps have no speed switch: hold a finger on the screen (2x in YouTube, Instagram and Facebook)
-    if (numIn(act.slice(6), 0.25, 4, 1) > 1) await P.swipe(s, 560, 800, 560, 800, 2500); else return false;
+    if (numIn(act.slice(6), 0.25, 4, 1) > 1) await P.swipe(s, W * 0.78, my, W * 0.78, my, 2500); else return false;
   }
-  else if (act === 'rewind') await dbl(100, 800); else if (act === 'forward') await dbl(620, 800);
-  else if (act === 'restart') await P.open(s, t.url);
+  else if (act === 'rewind') await dbl(W * 0.14, my); else if (act === 'forward') await dbl(W * 0.86, my);
+  else if (act === 'restart') await P.open(s, t.url, t.pkg);
   else if (act === 'mute' || act === 'unmute') { if ((act === 'mute') !== t.muted) await P.key(s, 164); t.muted = act === 'mute'; }
   else if (act.startsWith('vol:')) await P.volume(s, numIn(act.slice(4), 0, 100, 100));
-  else if (act === 'reload') await P.open(s, t.url);
+  else if (act === 'reload') await P.open(s, t.url, t.pkg);
   else if (act === 'back') await P.key(s, 4);
   else if (act === 'revive' || act === 'loopon' || act === 'loopoff') return true;
   else return false;
@@ -956,7 +971,7 @@ async function playCtl(action, ids, opts = {}) {
   if (act.startsWith('speed:')) js[act] = `v.playbackRate=${numIn(act.slice(6), 0.25, 4, 1)}`;
   if (act.startsWith('vol:')) js[act] = `v.volume=${numIn(act.slice(4), 0, 100, 100) / 100}`;
   if (act === 'copy') {
-    const urls = list.map(t => t.view.webContents.getURL() || t.url);
+    const urls = list.map(t => t.app ? t.url : (t.view.webContents.getURL() || t.url));
     if (urls.length) { clipboard.writeText(urls.join('\n')); urls.forEach(addLink); }
     result.done = list.length; push(); return result;
   }
@@ -1120,7 +1135,7 @@ const panelState = () => ({
   account: (store.profiles.find(p => p.id === play.profileId) || {}).name || '',
   load: playLimit(), maxLoad: LIST_MAX, loaded: liveTiles().length, total: play.tiles.size, cmd: { running: cmdState.play.running, line: cmdState.play.line }, links: collected.length, linkList: collected.slice(-300), log: auto.log.slice(-14),
   focus: play.focusId || null, mobile: play.mobile,
-  tiles: [...play.tiles.values()].map((t, i) => { let host = ''; try { host = new URL(t.url).hostname.replace(/^www\./, ''); } catch {} return { id: t.id, n: i + 1, title: t.title || t.url, host, muted: t.muted, live: !!t.view }; }) });
+  tiles: [...play.tiles.values()].map((t, i) => { let host = ''; try { host = new URL(t.url).hostname.replace(/^www\./, ''); } catch {} return { id: t.id, n: i + 1, title: t.title || t.url, host, muted: t.muted, live: !!t.view, app: !!t.app, appName: t.app && real ? (real.phone.nameOf(appPkgOf(t)) || host) : '' }; }) });
 function pushPanel() { if (panel && !panel.isDestroyed() && !locked) panel.webContents.send('cp:state', panelState()); }
 /* ---------- command box: a short script of moves and waits, run on the chosen videos or tabs ----------
    One command per line (or separated by ;):  up   down   wait 5   reload ...   Lines that start with # are notes. */
@@ -1311,6 +1326,26 @@ panelHandle('cp:script', async (text, loops, ids, on) => {
   runScript(steps, Math.round(numIn(loops, 0, 100000, 1)), async s => { const r = await playCtl(s.act, tiles(), { auto: true }); st.line = s.cmd; autoLog(`${s.cmd}: ${r.done} of ${r.total}`); pushPanel(); await sleep(400); }, autoLog, () => st.stop || locked || !panel)
     .then(n => { st.round = n; autoLog(`Command finished (${n} rounds)`); }).catch(() => {}).finally(() => { st.running = false; st.stop = false; pushPanel(); });
   return panelState();
+});
+// Log in to the account of ONE app video (never all at once). The email / password / code are used right now and are never saved or written to the log.
+let loginBusy = false;
+panelHandle('cp:login', async (ids, cfg) => {
+  if (loginBusy) return { ok: false, msg: 'আগের লগইন চলছে, একটু অপেক্ষা করুন' };
+  if (!real || !Array.isArray(ids) || ids.length !== 1) return { ok: false, msg: 'ঠিক একটা ভিডিও সিলেক্ট করুন (All videos দিলে হবে না)' };
+  const t = play.tiles.get(String(ids[0]));
+  if (!t || !t.app || !t.view) return { ok: false, msg: 'এটা অ্যাপ ভিডিও না। App View-এর একটা ভিডিও সিলেক্ট করুন' };
+  const c = cfg && typeof cfg === 'object' ? cfg : {};
+  const pkg = appPkgOf(t); if (!pkg) return { ok: false, msg: 'অ্যাপ চেনা যায়নি' };
+  loginBusy = true;
+  try {
+    const s = await real.phone.ensure(t.avd);
+    const name = real.phone.nameOf(pkg) || 'app';
+    autoLog(`Login (${name}): started`);
+    const r = await real.phone.login(s, pkg, { method: c.method === 'google' ? 'google' : 'password', user: str(c.user, 200), pass: str(c.pass, 200), code: str(c.code, 20) }, m => autoLog(`Login (${name}): ${m}`));
+    autoLog(`Login (${name}): ${r.msg}`); pushPanel();
+    return r;
+  } catch { return { ok: false, msg: 'ফোন পাওয়া যায়নি। আগে ভিডিও লোড হতে দিন' }; }
+  finally { loginBusy = false; }
 });
 panelHandle('cp:auto', cfg => { setAuto(cfg); return panelState(); });
 panelHandle('cp:swing', cfg => { setSwing(cfg); return panelState(); });
@@ -1805,7 +1840,13 @@ function watchInternet() {
 }
 handle('cloud:update', () => onlineUpdate(true));
 // Settings > Updates > "Update everything": app update (GitHub), newest browser versions for every cloud device, and the saved user agent lists
-handle('update:all', async () => {
+// Settings > Updates > "Full app update": the app itself, every browser version, the user agent lists, store app versions, the Android emulator/tools and the app icons, all in one go
+handle('update:full', async () => {
+  const out = await updateAllCore();
+  out.android = real ? await real.phone.updateAll().catch(() => 'error') : 'skipped';
+  return out;
+});
+async function updateAllCore() {
   const out = { app: 'idle', devices: 0, online: false, lists: 0 };
   try { checkUpdates(true); } catch {}
   if (appVersions) appVersions.check(); // store app versions, in the background
@@ -1813,7 +1854,8 @@ handle('update:all', async () => {
   try { out.lists = (ualib.update(store, 'uaPool') || 0) + (ualib.update(store, 'uaApp') || 0); saveNow(); } catch {}
   out.app = upd.state;
   return out;
-});
+}
+handle('update:all', () => updateAllCore());
 // New identity: a freshly made user agent (and, if asked, new MAC addresses) for one device or all of them
 function renewDevice(p, macToo) {
   const idn = newCloudIdentity(p.cloud.preset, p.cloud.browser, devcat.byId(p.cloud.catalogId), p.id);
@@ -2045,16 +2087,19 @@ handle('play:add', (pid, urls, feed) => {
   push();
   return { added, skipped, full: play.tiles.size >= LIST_MAX };
 });
-handle('play:addApp', async urls => {
+handle('play:addApp', async (urls, pkg) => {
   if (!real) return { error: 'wait' };
   if (!(await real.phone.defaultAvd())) return { error: 'setup', setup: real.phone.setup() };
+  pkg = str(pkg, 200);
+  if (!pkg) return { error: 'pick' }; // an app must be chosen: only that app opens the links
+  if (!real.phone.canClone(pkg)) return { error: 'nosaved' };
   let added = 0;
   for (const raw of (Array.isArray(urls) ? urls : []).slice(0, LIST_MAX)) {
     if (play.tiles.size >= LIST_MAX) break;
     const line = str(raw, 2000), found = /https?:\/\/[^\s"'<>]+/i.exec(line);
     const u = found ? found[0] : '';
     if (!u) continue;
-    addAppTile(u); added++;
+    addAppTile(u, pkg); added++;
   }
   push();
   return { added, skipped: 0, full: play.tiles.size >= LIST_MAX };
@@ -2104,20 +2149,26 @@ handle('phone:open', async (pkg, clone) => {
 // The phone screen page (window or video tile): only pages Tab Nest itself made may use these.
 const phoneSender = e => /phoneview\.html/.test(e.sender.getURL());
 const phoneSerial = new Map();
-ipcMain.handle('phoneview:start', async (e, avd, url, pkg) => {
+ipcMain.handle('phoneview:start', async (e, avd, url, pkg, via) => {
   if (!phoneSender(e) || !real) throw new Error('Forbidden');
   if (!avd) avd = await real.phone.defaultAvd();
+  if (!avd) { real.phone.setup(); throw new Error('setup'); }
   const s = await real.phone.ensure(avd);
   phoneSerial.set(s, avd);
   (async () => { // saved apps come into this phone by themselves; the link / app opens as soon as it can
     try {
       await real.phone.fill(s);
       if (pkg) { for (let i = 0; i < 80 && !(await real.phone.installed(s, pkg)); i++) { if (i % 10 === 0) await real.phone.getApp(avd, pkg).catch(() => {}); await sleep(3000); } await real.phone.launch(s, pkg); }
-      else if (url) await real.phone.open(s, url);
+      else if (url) {
+        via = typeof via === 'string' && /^[\w.]+$/.test(via) ? via : '';
+        if (via) for (let i = 0; i < 80 && !(await real.phone.installed(s, via)); i++) { if (i % 10 === 0) await real.phone.getApp(avd, via).catch(() => {}); await sleep(3000); }
+        await real.phone.open(s, url, via);
+      }
     } catch {}
   })();
   return { id: s };
 });
+ipcMain.handle('phoneview:status', e => { if (!phoneSender(e) || !real) throw new Error('Forbidden'); return real.phone.setupStatus(); });
 ipcMain.handle('phoneview:frame', async (e, id) => { if (!phoneSender(e) || !real || !phoneSerial.has(id)) throw new Error('Forbidden'); return real.phone.frame(id); });
 ipcMain.handle('phoneview:input', async (e, id, kind, a) => {
   if (!phoneSender(e) || !real || !phoneSerial.has(id)) throw new Error('Forbidden');
@@ -2130,7 +2181,7 @@ ipcMain.handle('phoneview:input', async (e, id, kind, a) => {
 // Every phone comes out of Tab Nest as its own window (like separate real phones on the desktop) and they line up side by side.
 const phoneWins = new Set();
 let phoneNo = 0;
-function openPhoneWindow(avd, url, pkg, label) {
+function openPhoneWindow(avd, url, pkg, label, dev) {
   // The phone keeps its real shape (720x1600, like a Pixel) at a steady size; the side panel sits beside it.
   const wa = screen.getPrimaryDisplay().workArea, dispH = Math.max(480, Math.min(wa.height - 130, 860)), dispW = Math.round(dispH * 0.45);
   const cw = dispW + 66, ch = dispH + 62, ww = cw + 16;
@@ -2139,7 +2190,7 @@ function openPhoneWindow(avd, url, pkg, label) {
   const w = new BrowserWindow({ x: wa.x + 4 + slot * (ww + 6), y: wa.y + 6 + row * 30, width: cw, height: ch, useContentSize: true, title, autoHideMenuBar: true, backgroundColor: '#0b0f17', webPreferences: { ...SAFE, preload: path.join(__dirname, 'phone-preload.js') } });
   try { w.setAspectRatio(0.45, { width: 66, height: 62 }); w.setMinimumSize(300, 520); } catch {}
   w.setMenuBarVisibility(false);
-  w.tnAvd = avd;
+  w.tnAvd = avd; w.tnDev = dev || '';
   phoneWins.add(w);
   w.on('closed', () => {
     phoneWins.delete(w);
@@ -2635,7 +2686,7 @@ else {
       fetchJson: async url => { const r = await net.fetch(url, { headers: { 'User-Agent': DEFAULT_UA }, signal: AbortSignal.timeout(10000) }); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); },
     });
     appVersions.start();
-    real = realapps.create(app.getPath('userData')); real.start();
+    real = realapps.create(app.getPath('userData')); real.start(); setTimeout(() => real.phone.autoSetup().catch(() => {}), 6000); // Android tools + phone download by themselves
     refreshLatest().catch(() => {});
     setTimeout(() => onlineUpdate(false).catch(() => {}), 2500); setInterval(() => onlineUpdate(false).catch(() => {}), 3600 * 1000); watchInternet(); // forced once at every start, then hourly checks (once a day when nothing changed) // Cloud devices: browser versions are brought up to date once a day
     setInterval(() => { const m = store.settings.autoLock; if (m && powerMonitor.getSystemIdleTime() >= m * 60) lockNow(); }, 15000);

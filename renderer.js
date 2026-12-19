@@ -572,6 +572,18 @@ async function sectionBody(t) {
           const r = await tn.invoke('update:all').catch(() => null); b.disabled = false; b.textContent = 'Update everything';
           toast(r ? `Apps checked. ${r.devices} cloud device${r.devices === 1 ? '' : 's'} moved to the newest browser${r.online ? '' : ' (no internet, saved versions used)'}` : 'Update failed');
         } }, 'Update everything'),
+        h('button', { class: 'btn', title: 'Update the Tabnest app itself', onclick: async e => {
+          const b = e.currentTarget; b.disabled = true; b.textContent = 'Checking...';
+          await tn.invoke('update:check').catch(() => null);
+          setTimeout(async () => { b.disabled = false; b.textContent = 'Update system'; if (S.update && S.update.state === 'ready') tn.invoke('update:install'); }, 4000);
+        } }, 'Update system'),
+        h('button', { class: 'btn primary', title: 'Everything in one click: app, browser versions, user agents, Android emulator and tools, app icons', onclick: async e => {
+          const b = e.currentTarget; b.disabled = true; b.textContent = 'Updating everything...';
+          toast('Full update started. The Android part can take a few minutes');
+          const r = await tn.invoke('update:full').catch(() => null); b.disabled = false; b.textContent = 'Full app update';
+          const A = { ok: 'Android tools updated', setup: 'Android setup started', busy: 'Android is busy', skipped: 'Android: nothing to update', error: 'Android update failed' };
+          toast(r ? `Full update done. ${r.devices} cloud device${r.devices === 1 ? '' : 's'} on the newest browser${r.online ? '' : ' (no internet, saved versions used)'}. ${A[r.android] || ''}` : 'Update failed');
+        } }, 'Full app update'),
         h('button', { class: 'btn', onclick: () => tn.invoke('update:check') }, 'Check for updates'),
         u.state === 'ready' ? h('button', { class: 'btn', onclick: () => tn.invoke('update:install') }, 'Restart to update') : null,
         h('button', { class: 'btn', onclick: () => tn.invoke('update:open') }, 'Open GitHub releases')),
@@ -711,6 +723,30 @@ function playAccountModal() {
     h('div', { class: 'field' }, h('label', {}, 'New Play account'), name), h('div', { class: 'field' }, h('label', {}, 'Site'), site),
     h('button', { class: 'btn primary', onclick: add }, ic('plus', 15), 'Create Play account')), true);
 }
+
+// App View: pick ONE real app from the phone; the video links then open only in that app (TikTok chosen = only TikTok opens).
+function appPicker(onPick) {
+  const box = h('div', { class: 'feeds apppick' }, h('p', { class: 'hint' }, 'Loading apps...'));
+  tn.invoke('phone:apps').then(list => {
+    const apps = (list || []).filter(a => a.id !== 'com.android.vending' && (a.saved || !a.fixed));
+    if (!apps.length) return box.replaceChildren(h('p', { class: 'hint' }, 'No saved apps yet. Open Phone, download the app from the Play Store once, then it appears here.'));
+    box.replaceChildren(...apps.map(a => {
+      const lg = BR ? BR.appIcon(a, 40) : null;
+      const b = h('button', { class: 'feedbtn appbtn', title: a.name, 'aria-label': a.name, onclick: () => { ui.playPkg = a.id; for (const x of box.children) x.classList.toggle('on', x === b); onPick && onPick(a); } },
+        lg || a.name.slice(0, 1), h('span', { class: 'appbn' }, a.name));
+      if (ui.playPkg === a.id) b.classList.add('on');
+      return b;
+    }));
+  }).catch(() => box.replaceChildren(h('p', { class: 'hint' }, 'Could not load the apps')));
+  return box;
+}
+function appResult(r) { // true = handled an error
+  if (r.error === 'setup') { phoneSetupWatch(r.setup); return true; }
+  if (r.error === 'wait') { toast('Please wait a moment and try again'); return true; }
+  if (r.error === 'pick') { toast('Select an app first'); return true; }
+  if (r.error === 'nosaved') { toast('Download this app once in the Phone first'); return true; }
+  return false;
+}
 function playTargets() {
   const all = S.play.tiles.map(t => t.id);
   return ui.target === 'all' ? all : all.filter(id => ui.selected.has(id));
@@ -725,25 +761,25 @@ function addVideosModal() {
   const feeds = h('div', {}, h('div', { class: 'sep' }), h('p', { class: 'hint' }, 'Or open an app or site to pick videos from:'),
     h('div', { class: 'feeds' }, FEED_BTN.map(([k, label]) => h('button', { class: 'feedbtn', title: `Open ${label}`, 'aria-label': `Open ${label}`, onclick: () => { closeModal(); feedPicker(k, label); } }, BR ? BR.brandIcon(k, 34) : label))));
   const seg = h('div', { class: 'seg' }, [['web', 'Web View'], ['app', 'App View']].map(([v, l]) => h('button', { 'data-v': v, onclick: () => { how = v; sync(); } }, l)));
+  const picker = appPicker();
   const sync = () => {
     for (const b of seg.children) b.classList.toggle('on', b.dataset.v === how);
-    feeds.classList.toggle('hidden', how === 'app');
+    feeds.classList.toggle('hidden', how === 'app'); picker.classList.toggle('hidden', how !== 'app');
     hint.textContent = how === 'web'
       ? `Web View: the link plays on the website. Account: ${((PP().find(p => p.id === acc)) || {}).name || '(create a Play account first)'}. You can add ${left} more. Videos load as you scroll to them.`
-      : `App View: the link opens in the real app inside the Android phone (for example TikTok), shown right here and controlled from the control panel. You can add ${left} more.`;
+      : `App View: choose an app below, then paste the video links. They open only in that real app (for example TikTok), shown right here. You can add ${left} more.`;
   };
   const go = async () => {
     const urls = ta.value.split(/\s*\n\s*/).map(s => s.trim()).filter(Boolean);
     if (!urls.length) return ta.focus();
     if (how === 'web' && !PP().length) { toast('Create a Play account first'); closeModal(); return playAccountModal(); }
-    const r = how === 'app' ? await tn.invoke('play:addApp', urls) : await tn.invoke('play:add', acc, urls);
-    if (r.error === 'setup') { closeModal(); return phoneSetupWatch(r.setup); }
-    if (r.error === 'wait') return toast('Please wait a moment and try again');
+    const r = how === 'app' ? await tn.invoke('play:addApp', urls, ui.playPkg || '') : await tn.invoke('play:add', acc, urls);
+    if (how === 'app' && appResult(r)) { if (r.error === 'setup') closeModal(); return; }
     if (r.error === 'mismatch') return toast('Clear the current videos before using another account');
     if (!r.added) return toast(r.skipped ? 'Those links are already in the list' : 'No valid links found');
     closeModal(); toast(`${r.added} added${r.skipped ? `, ${r.skipped} repeated link skipped` : ''}${r.full ? ' (list full)' : ''}`);
   };
-  openModal('Add videos', h('div', { class: 'stack' }, seg, hint, ta, h('button', { class: 'btn primary', onclick: go }, 'Add'), feeds));
+  openModal('Add videos', h('div', { class: 'stack' }, seg, hint, picker, ta, h('button', { class: 'btn primary', onclick: go }, 'Add'), feeds));
   sync();
   setTimeout(() => ta.focus(), 40);
 }
@@ -792,25 +828,43 @@ function buildWizard() {
   }
   const p = PP().find(x => x.id === ui.playAcc), sum = ui.playSummary;
   const ta = h('textarea', { class: 'text', placeholder: 'Paste video links here, one per line', spellcheck: 'false' });
+  ui.playHow = ui.playHow || 'web';
+  const picker = appPicker(), webOnly = [];
+  const seg = h('div', { class: 'seg' }, [['web', 'Web View'], ['app', 'App View']].map(([v, l]) => h('button', { 'data-v': v, onclick: () => { ui.playHow = v; syncHow(); } }, l)));
+  const syncHow = () => {
+    for (const b of seg.children) b.classList.toggle('on', b.dataset.v === ui.playHow);
+    picker.classList.toggle('hidden', ui.playHow !== 'app');
+    for (const x of webOnly) x.classList.toggle('hidden', ui.playHow === 'app');
+    ta.placeholder = ui.playHow === 'app' ? 'Select an app above, then paste video links here, one per line' : 'Paste video links here, one per line';
+  };
   const go = async () => {
     const urls = ta.value.split(/\s*\n\s*/).map(x => x.trim()).filter(Boolean);
     if (!urls.length) return ta.focus();
+    if (ui.playHow === 'app') {
+      const ra = await tn.invoke('play:addApp', urls, ui.playPkg || '');
+      if (appResult(ra)) return;
+      if (!ra.added) return toast('No valid links found');
+      ta.value = ''; return toast(`${ra.added} added to the app${ra.full ? ' (list full)' : ''}`);
+    }
     const r = await tn.invoke('play:add', ui.playAcc, urls);
     if (r.error === 'mismatch') return toast('Clear the current videos before using another account');
     if (!r.added) return toast('No valid links found');
     toast(`${r.added} added${r.full ? ' (list full)' : ''}`);
   };
-  wrap.append(h('h2', {}, 'Add video'),
-    h('p', { class: 'hint' }, 'Paste the links of the videos. They load as you scroll to them, under the setup you just made.'),
-    h('div', { class: 'chips' },
+  const hintP = h('p', { class: 'hint' }, 'Paste the links of the videos. They load as you scroll to them, under the setup you just made.'),
+    chips = h('div', { class: 'chips' },
       h('span', { class: 'chip' }, `Account: ${p ? p.name : '-'}`),
       h('span', { class: 'chip' }, uaLabel(sum ? sum.ua : p && p.ua)),
-      h('span', { class: 'chip' }, sum ? sum.net : p && p.proxy ? 'Own proxy' : p && p.vpnId ? 'VPN server' : 'Normal connection')),
+      h('span', { class: 'chip' }, sum ? sum.net : p && p.proxy ? 'Own proxy' : p && p.vpnId ? 'VPN server' : 'Normal connection'));
+  const sepEl = h('div', { class: 'sep' }), feedHint = h('p', { class: 'hint' }, 'Or open a feed that keeps playing new videos:'),
+    feedRow = h('div', { class: 'feeds' }, FEED_BTN.map(([k, label]) => h('button', { class: 'feedbtn', title: `Open ${label} feed`, 'aria-label': `Open ${label} feed`, onclick: () => openFeed(k) }, BR ? BR.brandIcon(k, 34) : label)));
+  webOnly.push(hintP, chips, sepEl, feedHint, feedRow);
+  wrap.append(h('h2', {}, 'Add video'), seg, hintP, chips, picker,
     ta,
     h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => { ui.playStep = 'setup'; ui.wizKey = ''; renderPlay(); } }, ic('chevL', 16), 'Setup'), h('span', { class: 'grow' }),
       h('button', { class: 'btn primary big', onclick: go }, ic('plus', 16), 'Add video')),
-    h('div', { class: 'sep' }), h('p', { class: 'hint' }, 'Or open a feed that keeps playing new videos:'),
-    h('div', { class: 'feeds' }, FEED_BTN.map(([k, label]) => h('button', { class: 'feedbtn', title: `Open ${label} feed`, 'aria-label': `Open ${label} feed`, onclick: () => openFeed(k) }, BR ? BR.brandIcon(k, 34) : label))));
+    sepEl, feedHint, feedRow);
+  syncHow();
   setTimeout(() => ta.focus(), 40);
   return wrap;
 }

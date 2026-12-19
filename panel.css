@@ -51,8 +51,8 @@ body.cp2{display:flex;flex-direction:column;height:100vh;overflow:hidden;backgro
 .cp2 .tgl input{position:absolute;opacity:0;pointer-events:none}
 .cp2 .tgl .ic2{width:18px;height:18px;color:#929bb8;flex:none}
 .cp2 .tgl .tx{flex:1;min-width:0}.cp2 .tgl .tx b{display:block;font-weight:600;font-size:12.5px}.cp2 .tgl .tx small{color:#929bb8;font-size:11px}
-.cp2 .tgl .sw{width:34px;height:20px;border-radius:999px;background:#2b3354;position:relative;flex:none;transition:background .15s}
-.cp2 .tgl .sw::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .15s}
+.cp2 .tgl .tsw{width:34px;height:20px;border-radius:999px;background:#2b3354;position:relative;flex:none;transition:background .15s}
+.cp2 .tgl .tsw::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .15s}
 .cp2 .tgl:has(input:checked){border-color:#4a5fb8;background:#161e3d}
 .cp2 .tgl:has(input:checked) .sw{background:#6f8cff}.cp2 .tgl:has(input:checked) .sw::after{transform:translateX(14px)}
 .cp2 .tgl:has(input:checked) .ic2{color:#6f8cff}
@@ -94,7 +94,7 @@ body.cp2{display:flex;flex-direction:column;height:100vh;overflow:hidden;backgro
 .cp2 .mini2 .ic2{width:13px;height:13px}
 .cp2 .tgl{padding:6px 8px;border-radius:9px;gap:8px}
 .cp2 .tgl .tx b{font-size:12px}.cp2 .tgl .tx small{font-size:10.5px}
-.cp2 .tgl .sw{width:30px;height:17px}.cp2 .tgl .sw::after{width:13px;height:13px}
+.cp2 .tgl .tsw{width:30px;height:17px}.cp2 .tgl .tsw::after{width:13px;height:13px}
 .cp2 .tgl:has(input:checked) .sw::after{transform:translateX(13px)}
 .cp2 .startbtn{padding:9px;font-size:13px;border-radius:11px}
 .cp2 input[type=number],.cp2 select{padding:5px 8px;border-radius:8px;font-size:12px}
@@ -144,3 +144,5 @@ body.cp2{display:flex;flex-direction:column;height:100vh;overflow:hidden;backgro
 .cp2 .startbtn .ic2{width:18px;height:18px}
 .cp2 .tgl .ic2{width:18px;height:18px}
 .cp2 .card2>h3 .chev .ic2{width:16px;height:16px}
+
+.cp2 .card2.dim .cbody{opacity:.55}.cp2 .card2 input[type=text],.cp2 .card2 input[type=password]{width:100%;margin:4px 0;box-sizing:border-box;padding:7px 9px;border-radius:8px;font-size:12px}

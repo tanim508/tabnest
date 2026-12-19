@@ -575,3 +575,9 @@ body.collapsed .navbadge{display:none}
 .uahead{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .uadet{font-size:12.5px;color:var(--text)}
 .uatext{font-size:11px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* App View: pick one real app */
+.apppick{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0}
+.apppick .appbtn{width:84px;height:auto;min-height:74px;display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 4px;border-radius:14px}
+.apppick .appbtn.on{outline:2px solid var(--accent,#6f8cff);background:#6f8cff33}
+.apppick .appbn{font-size:11px;line-height:1.15;max-width:76px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

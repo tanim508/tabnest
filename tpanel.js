@@ -52,7 +52,7 @@
   const cbtn = (ic, label, a, cls = '') => { const b = el('button', 'cbtn ' + cls, icon(ic), el('span', '', txt(label))); b.dataset.need = '1'; b.onclick = () => act(a, label); return b; };
   const card = (ic, title, ...kids) => { const h3 = el('h3', '', icon(ic), txt(title), el('span', 'chev', icon('down'))); const s = el('section', 'card2', h3, el('div', 'cbody', ...kids)); h3.onclick = () => s.classList.toggle('shut'); return s; };
   const sec = t => el('div', 'sec2', el('span', '', txt(t)));
-  const tgl = (ic, title, sub, key) => { const i = el('input'); i.type = 'checkbox'; i.dataset.key = key; return Object.assign(el('label', 'tgl', i, icon(ic), el('span', 'tx', el('b', '', txt(title)), el('small', '', txt(sub))), el('span', 'sw')), { input: i }); };
+  const tgl = (ic, title, sub, key) => { const i = el('input'); i.type = 'checkbox'; i.dataset.key = key; return Object.assign(el('label', 'tgl', i, icon(ic), el('span', 'tx', el('b', '', txt(title)), el('small', '', txt(sub))), el('span', 'tsw')), { input: i }); };
   const num = (lo, hi, v) => { const i = el('input'); i.type = 'number'; i.min = lo; i.max = hi; i.step = 1; i.value = v; return i; };
   const field = (label, input) => el('div', 'field2', el('span', 'lbl', txt(label)), input);
 

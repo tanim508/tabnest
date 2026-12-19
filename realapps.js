@@ -200,15 +200,25 @@ function create(dir) {
   const CLONE_PRE = 'Tabnest_Clone_'; // every cloned app lives in its own phone with this name
   const defaultAvd = async () => { const l = (await avdList()).filter(x => !x.startsWith(CLONE_PRE)); return l.includes(AVD_NAME) ? AVD_NAME : l[0] || ''; };
   const starting = new Map();
+  function startReason() { // why the phone could not start, in plain words
+    let t = ''; try { t = fs.readFileSync(path.join(dir, 'emulator.log'), 'utf8').slice(-4000); } catch {}
+    if (/hardware acceleration|WHPX|HAXM|AEHD|hypervisor|VT-x|SVM|virtualization/i.test(t)) return 'পিসিতে Virtualization চালু নেই। BIOS-এ Virtualization (Intel VT-x / AMD SVM) চালু করুন, তারপর Windows Features খুলে "Windows Hypervisor Platform" আর "Virtual Machine Platform" চালু করে পিসি রিস্টার্ট দিন।';
+    if (/not enough|out of memory|cannot allocate|ram/i.test(t)) return 'পিসিতে RAM কম। অন্য অ্যাপ বন্ধ করে আবার চেষ্টা করুন।';
+    return t.trim() ? 'ফোন চালু হয়নি। ' + t.trim().split(/\r?\n/).slice(-2).join(' ').slice(0, 160) : 'ফোন চালু হয়নি, আবার চেষ্টা হচ্ছে…';
+  }
   async function ensure(avd) { // the phone is running and booted (started without a window if needed)
     let s = await serial(avd).catch(() => null);
     if (!s) {
       if (!starting.has(avd) || Date.now() - starting.get(avd) > 120000) {
         starting.set(avd, Date.now());
-        spawn(emu, ['-avd', avd, '-no-window', '-no-boot-anim', '-netdelay', 'none', '-netspeed', 'full'], { detached: true, stdio: 'ignore', windowsHide: true }).on('error', () => {}).unref();
+        let fd = 'ignore'; try { fd = fs.openSync(path.join(dir, 'emulator.log'), 'w'); } catch {}
+        const ch = spawn(emu, ['-avd', avd, '-no-window', '-no-boot-anim', '-netdelay', 'none', '-netspeed', 'full'], { detached: true, stdio: ['ignore', fd, fd], windowsHide: true });
+        ch.on('error', () => {}); ch.on('exit', () => { starting.delete(avd); }); ch.unref();
+        try { if (fd !== 'ignore') fs.closeSync(fd); } catch {}
       }
-      for (let i = 0; i < 90 && !s; i++) { await sleep(2000); s = await serial(avd).catch(() => null); }
-      if (!s) throw new Error('phone did not start');
+      for (let i = 0; i < 90 && !s; i++) { await sleep(2000); s = await serial(avd).catch(() => null); if (!s && !starting.has(avd) && i > 5) break; /* emulator already quit */ }
+      if (!s) { phone.lastError = startReason(); throw new Error('phone did not start'); }
+      phone.lastError = '';
     }
     for (let i = 0; i < 120; i++) { if ((await run(adb, ['-s', s, 'shell', 'getprop', 'sys.boot_completed']).catch(() => '')).trim() === '1') { starting.delete(avd); return s; } await sleep(2000); }
     throw new Error('phone is still starting');
@@ -230,8 +240,9 @@ function create(dir) {
     key: (s, code) => sh(s, 'input', 'keyevent', String(code | 0)),
     text: (s, t) => sh(s, 'input', 'text', q(String(t).replace(/ /g, '%s').slice(0, 200))),
     volume: (s, pct) => sh(s, 'media', 'volume', '--stream', '3', '--set', String(Math.round(Math.max(0, Math.min(100, pct)) * 15 / 100))),
-    async open(s, url) { // opens a link in the real app that owns it (TikTok link -> TikTok app), else the phone browser
+    async open(s, url, via) { // opens a link in the real app that owns it (TikTok link -> TikTok app), else the phone browser; with `via` only in that chosen app
       if (!/^(https?|market):\/\//i.test(url)) return;
+      if (via && PKG.test(via)) { await sh(s, 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', q(url), '-p', via); return; }
       const host = (() => { try { return new URL(url).hostname.replace(/^(www|m|vm|vt)\./, ''); } catch { return ''; } })();
       const map = { 'tiktok.com': 'com.zhiliaoapp.musically', 'youtube.com': 'com.google.android.youtube', 'youtu.be': 'com.google.android.youtube', 'whatsapp.com': 'com.whatsapp', 'wa.me': 'com.whatsapp', 'instagram.com': 'com.instagram.android', 'facebook.com': 'com.facebook.katana', 'fb.watch': 'com.facebook.katana', 'x.com': 'com.twitter.android', 'twitter.com': 'com.twitter.android' };
       const pkg = Object.entries(map).find(([h]) => host === h || host.endsWith('.' + h));
@@ -297,7 +308,7 @@ function create(dir) {
     if (s) await run(adb, ['-s', s, 'emu', 'kill'], 15000).catch(() => {});
   }
   Object.assign(phone, {
-    canClone, stopAvd,
+    canClone, stopAvd, nameOf: appName,
     async cloneApp(pkg) {
       if (!canClone(pkg)) throw new Error('not saved');
       const app = appName(pkg), used = new Set(Object.values(db.clones).filter(c => c.pkg === pkg).map(c => c.n));
@@ -334,6 +345,99 @@ function create(dir) {
     await phone.tap(s, n.x, n.y); return true;
   }
   phone.button = tapButton;
+  // The real screen size of the phone (taps and swipes are placed by percent, so any phone size works)
+  const sizes = new Map();
+  phone.size = async s => {
+    if (sizes.has(s)) return sizes.get(s);
+    const t = await run(adb, ['-s', s, 'shell', 'wm', 'size'], 8000).catch(() => '');
+    const m = /Override size:\s*(\d+)x(\d+)/.exec(t) || /Physical size:\s*(\d+)x(\d+)/.exec(t);
+    const r = m ? { w: Number(m[1]), h: Number(m[2]) } : { w: 720, h: 1600 };
+    sizes.set(s, r); return r;
+  };
+
+  // ---- Smarter screen reading: text boxes, password boxes and buttons with their places ----
+  async function uiTree(s) {
+    const xml = await run(adb, ['-s', s, 'exec-out', 'uiautomator', 'dump', '/dev/tty'], 20000).catch(() => '');
+    const out = [];
+    for (const m of xml.matchAll(/<node [^>]*>/g)) {
+      const t = m[0], g = k => ((new RegExp(`\\s${k}="([^"]*)"`)).exec(t) || [, ''])[1];
+      const b = /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(t); if (!b) continue;
+      const cls = g('class'), w = b[3] - b[1], h = b[4] - b[2];
+      if (w <= 0 || h <= 0) continue;
+      out.push({ text: g('text'), desc: g('content-desc'), id: g('resource-id'), cls, pw: g('password') === 'true', edit: /EditText/.test(cls), clickable: g('clickable') === 'true', x: (+b[1] + +b[3]) / 2, y: (+b[2] + +b[4]) / 2, w, h });
+    }
+    return out;
+  }
+  phone.uiTree = uiTree;
+  const decode = x => String(x).replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+  // Scroll the feed the way a finger does (touch down, drag, lift). Plain `input swipe` is the fallback.
+  phone.drag = async (s, x1, y1, x2, y2, ms) => {
+    const r = n => Math.round(n), my = (y1 + y2) / 2;
+    const script = `input motionevent DOWN ${r(x1)} ${r(y1)}; input motionevent MOVE ${r(x1)} ${r((y1 * 3 + y2) / 4)}; input motionevent MOVE ${r(x2)} ${r(my)}; input motionevent MOVE ${r(x2)} ${r((y1 + y2 * 3) / 4)}; input motionevent UP ${r(x2)} ${r(y2)}`;
+    const out = await run(adb, ['-s', s, 'shell', script], 20000).catch(() => 'ERR');
+    if (/error|exception|usage|unknown|ERR/i.test(String(out))) await phone.swipe(s, x1, y1, x2, y2, ms || 260);
+  };
+  // Where the buttons sit on a short-video screen when the screen cannot be read (fractions of the screen)
+  const RAIL = { 'com.zhiliaoapp.musically': { share: [0.92, 0.80] }, 'com.ss.android.ugc.trill': { share: [0.92, 0.80] }, 'com.instagram.android': { share: [0.93, 0.77] }, 'com.google.android.youtube': { share: [0.92, 0.85] }, 'com.facebook.katana': { share: [0.93, 0.78] } };
+  phone.rail = async (s, pkg, kind) => {
+    const p = (RAIL[pkg] || RAIL['com.zhiliaoapp.musically'])[kind]; if (!p) return false;
+    const { w, h } = await phone.size(s); await phone.tap(s, w * p[0], h * p[1]); return true;
+  };
+
+  // ---- Log in to an app account from the control panel: email/username + password (+ code), or Continue with Google ----
+  // The screens of every app differ, so this reads what is on screen, types into the right boxes and presses the right buttons, step by step.
+  phone.login = async (s, pkg, cfg, log) => {
+    const U = String(cfg.user || '').slice(0, 200), Pw = String(cfg.pass || '').slice(0, 200), C = String(cfg.code || '').replace(/\s/g, '').slice(0, 12);
+    const G = cfg.method === 'google';
+    if (!PKG.test(pkg)) return { ok: false, msg: 'অ্যাপ চেনা যায়নি' };
+    if (!G && (!U || !Pw)) { if (!C) return { ok: false, msg: 'ইমেল/ইউজারনেম আর পাসওয়ার্ড দিন' }; }
+    if (G && !U) return { ok: false, msg: 'Google ইমেল দিন' };
+    await phone.launch(s, pkg); await sleep(2500);
+    const done = { user: false, pass: false, code: false, submitted: 0 }, tapped = new Map();
+    const find = (nodes, re, extra) => nodes.find(n => (re.test(n.text) || re.test(n.desc)) && n.w > 0 && (!extra || extra(n)));
+    const press = async n => { await phone.tap(s, n.x, n.y); await sleep(1800); };
+    const clear = async () => { await sh(s, 'input', 'keyevent', '123', ...Array(40).fill('67')); };
+    const typeInto = async (n, v) => { await phone.tap(s, n.x, n.y); await sleep(500); await clear(); await phone.text(s, v); await sleep(500); };
+    const submit = async nodes => { const b = find(nodes, /^(log ?in|sign ?in|next|continue|submit|done|verify|confirm|login)$/i, x => x.y > 0); if (b) await press(b); else { await phone.key(s, 66); await sleep(1800); } done.submitted++; };
+    for (let step = 0; step < 16; step++) {
+      const nodes = (await uiTree(s)).map(n => ({ ...n, text: decode(n.text), desc: decode(n.desc) }));
+      if (!nodes.length) { log('স্ক্রিন পড়া যায়নি, আবার চেষ্টা'); await sleep(2000); continue; }
+      const edits = nodes.filter(n => n.edit), pwBox = edits.find(n => n.pw), plain = edits.filter(n => !n.pw);
+      const all = nodes.map(n => n.text + ' ' + n.desc).join(' | ');
+      if (/incorrect|wrong password|invalid|doesn.t match|try again|ভুল/i.test(all) && done.submitted && step > 1) return { ok: false, msg: 'অ্যাপ বলছে ইমেল/পাসওয়ার্ড ভুল বা আবার চেষ্টা করতে। ফোনের স্ক্রিনে দেখুন।' };
+      // code asked for
+      const codeBox = edits.find(n => /code|otp|verif|কোড/i.test(n.text + n.desc + n.id));
+      if (codeBox) {
+        if (!C) return { ok: true, msg: 'অ্যাপ কোড চাইছে। কোডটা লিখে আবার "Log in" চাপুন।' };
+        if (!done.code) { log('কোড লেখা হচ্ছে'); await typeInto(codeBox, C); done.code = true; await submit(nodes); continue; }
+      }
+      if (G && !edits.length) {
+        const gb = find(nodes, /continue with google|sign in with google|log in with google|use google|^google$/i);
+        if (gb && (tapped.get('g') || 0) < 2) { tapped.set('g', (tapped.get('g') || 0) + 1); log('Continue with Google চাপা হলো'); await press(gb); await sleep(2000); continue; }
+        const acc = U && find(nodes, new RegExp(U.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'));
+        if (acc) { log('Google অ্যাকাউন্ট বাছা হলো'); await press(acc); continue; }
+        const add = find(nodes, /add another account|use another account|add account/i);
+        if (add && (tapped.get('add') || 0) < 2) { tapped.set('add', (tapped.get('add') || 0) + 1); await press(add); continue; }
+        const ok = find(nodes, /^(i agree|accept|agree|allow|continue|yes, i.?m in|confirm|got it|ok)$/i);
+        if (ok && done.user) { await press(ok); continue; }
+      }
+      if (pwBox) {
+        const who = plain[0];
+        if (who && !done.user && U) { log('ইউজার/ইমেল লেখা হচ্ছে'); await typeInto(who, U); done.user = true; continue; }
+        if (!done.pass && Pw) { log('পাসওয়ার্ড লেখা হচ্ছে'); await typeInto(pwBox, Pw); done.pass = true; await submit(nodes); await sleep(3500); continue; }
+      } else if (plain.length && !done.user && U) {
+        log('ইউজার/ইমেল লেখা হচ্ছে'); await typeInto(plain[0], U); done.user = true; await submit(nodes); await sleep(1500); continue;
+      }
+      if (!edits.length) {
+        if (done.pass || (G && done.user && done.submitted > 1)) return { ok: true, msg: 'লগইন করা হয়েছে। ফোনের স্ক্রিনে দেখে নিন।' };
+        const entry = [/use phone.*(email|username)|phone.*email/i, /email \/ username|email or username|email.*username/i, /^(email|username)$/i, /^(log ?in|sign ?in)$/i, /continue with email|log in with email/i, /already have an account|i have an account/i]
+          .map(re => find(nodes, re)).find(Boolean);
+        if (entry) { const k = entry.text + entry.desc; if ((tapped.get(k) || 0) < 2) { tapped.set(k, (tapped.get(k) || 0) + 1); log('লগইনের বোতাম: ' + (entry.text || entry.desc).slice(0, 30)); await press(entry); continue; } }
+      }
+      await sleep(1500);
+    }
+    return { ok: done.pass || done.code, msg: done.pass ? 'লগইনের ধাপগুলো শেষ। ফোনের স্ক্রিনে দেখে নিন, কোড লাগলে কোডের ঘরে লিখে আবার চাপুন।' : 'লগইন পেজ খুঁজে পাওয়া যায়নি। অ্যাপে লগইন পেজ খুলে আবার চেষ্টা করুন।' };
+  };
   // ---- Tab Nest Store inside the phone: a small page on this PC, opened in the phone's browser (10.0.2.2 = this PC) ----
   const TOKEN = require('crypto').randomBytes(12).toString('hex');
   let storePort = 0;
@@ -364,7 +468,27 @@ const q=location.search;async function L(){const a=await (await fetch('api/apps'
   srv.listen(0, '127.0.0.1', () => { storePort = srv.address().port; });
   phone.storeApps = storeApps; phone.getApp = getApp;
   phone.setup = () => { startSetup(null); return { ...S }; };
-  phone.setupStatus = () => ({ ...S });
+  phone.avdOf = id => db.avd[id] || '';
+  phone.setupStatus = () => ({ ...S, startError: phone.lastError || '' });
+  // At every start: if the Android tools or the phone are missing, they are downloaded and made by themselves (Windows only).
+  phone.autoSetup = async () => {
+    if (process.platform !== 'win32' || S.running) return;
+    if (!fs.existsSync(emu) || !fs.existsSync(adb) || !fs.existsSync(SM)) return startSetup(null);
+    if (!(await avdList()).some(x => !x.startsWith(CLONE_PRE))) startSetup(null);
+  };
+  // One click: newest Android emulator, tools and phone image, plus the Play Store icons.
+  phone.updateAll = async () => {
+    if (process.platform !== 'win32') return 'skipped';
+    if (S.running) return 'busy';
+    if (!fs.existsSync(SM) || !fs.existsSync(javaExe())) { startSetup(null); return 'setup'; }
+    S.running = true; S.error = ''; S.msg = 'Android ইমুলেটার ও টুলস আপডেট হচ্ছে…';
+    try {
+      await tool(SM, ['--sdk_root=' + sdk, '--licenses'], 'y\n'.repeat(80));
+      await tool(SM, ['--sdk_root=' + sdk, '--update'], 'y\n'.repeat(20), 'Android আপডেট');
+      S.msg = 'আপডেট শেষ'; iconTry.clear(); fetchIcons(); return 'ok';
+    } catch (e) { S.error = 'আপডেট হয়নি: ' + String(e && e.message || e).slice(0, 160); return 'error'; }
+    finally { S.running = false; }
+  };
   phone.storeWebUrl = avd => storePort ? `http://10.0.2.2:${storePort}/${TOKEN}/?avd=${encodeURIComponent(avd)}` : '';
   async function state(dev, windows) {
     if (windows) {
@@ -385,7 +509,7 @@ const q=location.search;async function L(){const a=await (await fetch('api/apps'
     if (avd) try { s = await serial(avd); if (s) pk = await run(adb, ['-s', s, 'shell', 'pm', 'list', 'packages']); } catch {}
     const have = new Set(pk.split(/\r?\n/).map(x => x.replace('package:', '')));
     if (s && pk) share(s); // in the background
-    return { avds, avd, on: !!s, apps: [['Play Store', 'com.android.vending'], ...first(ANDROID), ...Object.entries(db.lib).filter(([id]) => !ANDROID.some(a => a[1] === id)).map(([id, n]) => [n, id])].map(([n, id]) => ({ n, id, i: have.has(id), saved: fs.existsSync(path.join(dir, 'apks', id)), icon: iconOf(id), p: n === 'Play Store' || PINNED.includes(n) })) };
+    return { avds, avd, on: !!s, startError: s ? '' : (phone.lastError || ''), apps: [['Play Store', 'com.android.vending'], ...first(ANDROID), ...Object.entries(db.lib).filter(([id]) => !ANDROID.some(a => a[1] === id)).map(([id, n]) => [n, id])].map(([n, id]) => ({ n, id, i: have.has(id), saved: fs.existsSync(path.join(dir, 'apks', id)), icon: iconOf(id), p: n === 'Play Store' || PINNED.includes(n) })) };
   }
   async function act(dev, windows, op, id) {
     if (windows) {
