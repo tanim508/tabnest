@@ -2152,7 +2152,7 @@ const phoneSerial = new Map();
 ipcMain.handle('phoneview:start', async (e, avd, url, pkg, via) => {
   if (!phoneSender(e) || !real) throw new Error('Forbidden');
   if (!avd) avd = await real.phone.defaultAvd();
-  if (!avd) { real.phone.setup(); throw new Error('setup'); }
+  if (!avd || real.phone.missing().length) { real.phone.setup(); throw new Error('setup'); }
   const s = await real.phone.ensure(avd);
   phoneSerial.set(s, avd);
   (async () => { // saved apps come into this phone by themselves; the link / app opens as soon as it can

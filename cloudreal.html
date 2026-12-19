@@ -2,56 +2,105 @@
 <html lang="bn"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src data:">
 <title>Tab Nest Store</title>
-<style>body{margin:0;padding:16px;font:14px "Segoe UI",system-ui,sans-serif;background:#0f1530;color:#fff}h1{font-size:20px}button,select{font:inherit;border:0;border-radius:999px;padding:8px 16px;margin:3px}.a{display:flex;flex-direction:column;align-items:center;gap:6px;background:#ffffff1a;border-radius:18px;padding:12px 6px;text-align:center}.a b{font-size:12px;font-weight:600;word-break:break-word}.a .bicon{width:56px!important;height:56px!important}.a .ph{width:56px;height:56px;border-radius:14px;background:#6f8cff;color:#0b0f17;display:grid;place-items:center;font-weight:800;font-size:22px}.a button{padding:5px 12px;font-size:12px}#list{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:12px;margin-top:10px}#list>:not(.a){grid-column:1/-1}</style></head>
-<body><h1>Tab Nest Store</h1><div id="top"></div><p id="msg"></p><div id="list"></div>
+<style>
+:root{--bg:#0b1020;--card:#ffffff14;--line:#ffffff1f;--tx:#eef2ff;--mut:#9aa6cf;--ok:#34d399;--bad:#fb7185;--ac:#7c9cff}
+*{box-sizing:border-box}
+body{margin:0;font:14px "Segoe UI",system-ui,sans-serif;background:radial-gradient(120% 60% at 50% 0,#1b2450,var(--bg));color:var(--tx);min-height:100vh;padding-bottom:30px}
+header{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:10px;padding:14px 16px;background:#0b1020ee;backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+header h1{font-size:18px;margin:0;flex:1}
+button,select{font:inherit;color:inherit;border:0;cursor:pointer}
+.pill{border-radius:999px;padding:9px 18px;background:#ffffff1f;font-weight:600;transition:transform .15s,background .2s}
+.pill:hover{background:#ffffff33}.pill:active{transform:scale(.96)}
+.pill.main{background:linear-gradient(135deg,#34d399,#3b82f6);color:#04101f}
+.pill:disabled{opacity:.55;cursor:default}
+select{border-radius:999px;padding:9px 14px;background:#ffffff1f;max-width:190px}
+select option{color:#111}
+#phone{margin:14px 16px;padding:16px;border-radius:22px;background:var(--card);border:1px solid var(--line)}
+#phone .row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.dot{width:12px;height:12px;border-radius:50%;background:#64748b;flex:none}.dot.on{background:var(--ok);box-shadow:0 0 12px var(--ok)}.dot.go{background:#fbbf24;animation:p 1s infinite}.dot.bad{background:var(--bad)}
+@keyframes p{50%{opacity:.35}}
+#st{font-weight:700;font-size:15px;flex:1;min-width:140px}
+#hint{margin:10px 0 0;color:var(--mut);line-height:1.5;white-space:pre-line}
+#hint.bad{color:#fecdd3}
+.bar{height:6px;border-radius:99px;background:#ffffff1f;overflow:hidden;margin-top:12px;display:none}.bar i{display:block;height:100%;width:40%;background:linear-gradient(90deg,#34d399,#3b82f6);border-radius:99px;animation:m 1.4s infinite ease-in-out}
+@keyframes m{0%{margin-left:-40%}100%{margin-left:100%}}
+.tools{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}.tools .pill{padding:7px 14px;font-size:12.5px}
+h3{margin:20px 16px 4px;font-size:13px;color:var(--mut);letter-spacing:.04em;text-transform:uppercase}
+#list{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:12px;padding:8px 16px}
+#list>.a{display:flex;flex-direction:column;align-items:center;gap:7px;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:14px 6px 12px;text-align:center}
+.a b{font-size:12px;font-weight:600;word-break:break-word;line-height:1.25}
+.a .bicon{width:56px!important;height:56px!important}
+.a .ph{width:56px;height:56px;border-radius:15px;background:linear-gradient(145deg,#7c9cff,#4f46e5);color:#fff;display:grid;place-items:center;font-weight:800;font-size:22px}
+.a button{padding:6px 16px;font-size:12px;border-radius:999px;background:var(--ac);color:#06102a;font-weight:700}
+.a button.open{background:#34d39933;color:var(--ok)}
+.a button:disabled{opacity:.5}
+#toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%) translateY(30px);opacity:0;background:#1e2a5a;border:1px solid var(--line);padding:10px 16px;border-radius:14px;max-width:90vw;transition:.25s;z-index:9;white-space:pre-line;text-align:center}
+#toast.on{opacity:1;transform:translateX(-50%)}
+#setup{margin:14px 16px;padding:16px;border-radius:22px;background:var(--card);border:1px solid var(--line);display:none}
+</style></head>
+<body>
+<header><h1>Tab Nest Store</h1><select id="avd" title="ফোন"></select><button class="pill" id="ref">↻</button></header>
+<div id="setup"></div>
+<div id="phone">
+  <div class="row"><span class="dot" id="dot"></span><span id="st">…</span><button class="pill main" id="go">ফোন চালু করুন</button></div>
+  <div class="bar" id="bar"><i></i></div>
+  <p id="hint"></p>
+  <div class="tools" id="tools" style="display:none"><button class="pill" id="diag">ডায়াগনস্টিক</button><button class="pill" id="feat">Windows Features</button><button class="pill" id="retry">আবার চেষ্টা</button></div>
+</div>
+<div id="apps"><div id="list"></div></div>
+<div id="toast"></div>
 <script src="brands.js"></script>
 <script>
-var API = window.tnDevice, $ = function (i) { return document.getElementById(i); };
-function el(t, x, f) { var e = document.createElement(t); e.textContent = x; if (f) e.onclick = f; return e; }
-function act(op, id) { $('msg').textContent = 'অপেক্ষা করুন…'; API.invoke('cdev:real', op, id).then(function (m) { $('msg').textContent = m; load(); }); }
+var API = window.tnDevice, $ = function (i) { return document.getElementById(i); }, S = null, busy = false, timer = 0;
+function el(t, x, f, c) { var e = document.createElement(t); if (x != null) e.textContent = x; if (f) e.onclick = f; if (c) e.className = c; return e; }
+function toast(t) { var n = $('toast'); n.textContent = t; n.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(function () { n.classList.remove('on'); }, 4000 + String(t).length * 45); }
+function act(op, id) { return API.invoke('cdev:real', op, id).then(function (m) { if (m) toast(m); return m; }).catch(function () { toast('কাজটা হয়নি, আবার চেষ্টা করুন'); }); }
+function next(ms) { clearTimeout(timer); timer = setTimeout(load, ms); }
+function head(s) {
+  var dot = $('dot'), st = $('st'), hint = $('hint'), go = $('go'), bar = $('bar');
+  dot.className = 'dot'; hint.className = ''; bar.style.display = 'none'; $('tools').style.display = 'none'; go.disabled = false;
+  if (s.on) { dot.classList.add('on'); st.textContent = 'ফোন চালু আছে'; hint.textContent = 'নিচের অ্যাপে Get চাপুন: অ্যাপ ফোনে নামবে।'; go.textContent = 'ফোন চালু আছে'; go.disabled = true; }
+  else if (s.starting) { dot.classList.add('go'); st.textContent = 'ফোন চালু হচ্ছে…'; bar.style.display = 'block'; hint.textContent = 'প্রথমবার ২–৫ মিনিট লাগতে পারে। পাতা বন্ধ করবেন না, নিজে নিজে ঠিক হয়ে যাবে।'; go.textContent = 'অপেক্ষা করুন…'; go.disabled = true; }
+  else if (s.startError) { dot.classList.add('bad'); st.textContent = 'ফোন চালু হয়নি'; hint.className = 'bad'; hint.textContent = s.startError; go.textContent = 'আবার চালু করুন'; $('tools').style.display = 'flex'; }
+  else { st.textContent = 'ফোন বন্ধ আছে'; hint.textContent = 'ফোন চালু করুন, বা কোনো অ্যাপে Get চাপলে ফোন নিজেই চালু হবে।'; go.textContent = 'ফোন চালু করুন'; }
+}
 function load() {
   API.invoke('cdev:real', 'state').then(function (s) {
-    var top = $('top'); top.replaceChildren();
-    if (s.error) $('msg').textContent = s.error;
+    S = s; var setup = $('setup'); setup.style.display = 'none';
+    if (s.error) toast(s.error);
     if (s.needSetup) {
-      var st = s.setup || {};
-      var box = el('div', ''); box.className = 'a'; box.style.display = 'block';
-      box.append(el('b', 'অ্যান্ড্রয়েড ফোন সেটআপ (একবারই লাগবে)'), el('p', 'Android Studio লাগবে না। Tab Nest নিজেই সব নামিয়ে ফোন বানাবে। প্রায় ৩–৪ GB ডাউনলোড হবে, ইন্টারনেট চালু রাখুন।'));
-      if (st.running) box.append(el('p', st.msg || 'চলছে…'));
-      else {
-        if (st.error) box.append(el('p', st.error));
-        if (st.done && st.msg) box.append(el('p', st.msg));
-        box.append(el('button', st.error ? 'আবার চেষ্টা করুন' : 'অটো সেটআপ শুরু করুন', function () { act('setup', ''); }));
-      }
-      top.append(box);
-      if (st.running) setTimeout(load, 3000);
-      $('list').replaceChildren();
-      return;
+      var st = s.setup || {}; setup.style.display = 'block'; setup.replaceChildren(el('b', 'অ্যান্ড্রয়েড ফোন সেটআপ (একবারই লাগবে)'), el('p', 'Android Studio লাগবে না। Tab Nest নিজেই সব নামিয়ে ফোন বানাবে। প্রায় ৩–৪ GB ডাউনলোড হবে, ইন্টারনেট চালু রাখুন।'));
+      if (st.running) { setup.append(el('p', st.msg || 'চলছে…')); next(3000); }
+      else { if (st.error) setup.append(el('p', st.error)); if (st.done && st.msg) setup.append(el('p', st.msg)); setup.append(el('button', st.error ? 'আবার চেষ্টা করুন' : 'অটো সেটআপ শুরু করুন', function () { act('setup', '').then(load); }, 'pill main')); }
+      $('phone').style.display = 'none'; $('list').replaceChildren(); return;
     }
-    if (s.avds) {
-      var sel = document.createElement('select'); sel.append(new Option('ফোন বাছুন', ''));
-      s.avds.forEach(function (a) { sel.append(new Option(a, a, false, a === s.avd)); });
-      sel.onchange = function () { act('pick', sel.value); };
-      top.append(sel, el('button', s.on ? 'ফোন চালু আছে' : 'ফোন চালু করুন', function () { act('start', ''); }));
-    }
-    top.append(el('button', 'রিফ্রেশ', load));
+    $('phone').style.display = '';
+    var sel = $('avd'); sel.replaceChildren(); (s.avds || []).forEach(function (a) { sel.append(new Option(a, a, false, a === s.avd)); }); sel.style.display = (s.avds || []).length > 1 ? '' : 'none';
+    head(s);
+    if (s.starting) next(2500); else if (!s.on) next(8000); else next(30000);
     var make = function (a) {
-      var row = el('div', ''); row.className = 'a';
+      var row = el('div', '', null, 'a');
       var lg = window.TNBrand ? window.TNBrand.appIcon({ name: a.n, icon: a.icon }, 36) : null;
-      if (!lg) { lg = el('span', a.n.slice(0, 1).toUpperCase()); lg.className = 'ph'; }
+      if (!lg) lg = el('span', a.n.slice(0, 1).toUpperCase(), null, 'ph');
       row.append(lg, el('b', a.n + (a.p ? ' 📌' : '')));
-      if (!s.windows && a.i && a.saved && a.id !== 'com.android.vending') row.append(el('button', 'Clone', function () { $('msg').textContent = 'Clone বানানো হচ্ছে…'; API.invoke('cdev:clone', a.id, 1).then(function (r) { $('msg').textContent = r && r.ok ? 'নতুন ফোন খুলছে: ' + r.made.join(', ') : r && r.error === 'nosaved' ? 'আগে ফোনে অ্যাপটা ডাউনলোড করুন' : 'Clone হয়নি, আবার চেষ্টা করুন'; }); }));
-      if (a.i) row.append(el('button', 'Open', function () { act('open', a.id); }));
-      else row.append(el('button', 'Get', function () { act('get', a.id); }));
-      return row;
+      if (!s.windows && a.i && a.saved && a.id !== 'com.android.vending') row.append(el('button', 'Clone', function () { toast('Clone বানানো হচ্ছে…'); API.invoke('cdev:clone', a.id, 1).then(function (r) { toast(r && r.ok ? 'নতুন ফোন খুলছে: ' + r.made.join(', ') : r && r.error === 'nosaved' ? 'আগে ফোনে অ্যাপটা ডাউনলোড করুন' : 'Clone হয়নি, আবার চেষ্টা করুন'); }); }));
+      var b = a.i ? el('button', 'Open', null, 'open') : el('button', 'Get');
+      b.onclick = function () { b.disabled = true; b.textContent = '…'; act(a.i ? 'open' : 'get', a.id).then(function () { b.disabled = false; b.textContent = a.i ? 'Open' : 'Get'; next(1500); }); };
+      row.append(b); return row;
     };
     var saved = s.apps.filter(function (a) { return a.saved; }), rest = s.apps.filter(function (a) { return !a.saved; }), out = [];
-    if (saved.length) out.push(el('h3', 'রিয়েল অ্যাপ (সেভ করা)'));
-    out = out.concat(saved.map(make));
-    if (rest.length) out.push(el('h3', 'আরও অ্যাপ'));
-    $('list').replaceChildren.apply($('list'), out.concat(rest.map(make)));
-  });
+    var box = $('list'), kids = [];
+    if (saved.length) { var h1 = el('h3', 'রিয়েল অ্যাপ (সেভ করা)'); h1.style.gridColumn = '1/-1'; h1.style.margin = '8px 0 0'; kids.push(h1); }
+    kids = kids.concat(saved.map(make));
+    if (rest.length) { var h2 = el('h3', 'আরও অ্যাপ'); h2.style.gridColumn = '1/-1'; h2.style.margin = '12px 0 0'; kids.push(h2); }
+    box.replaceChildren.apply(box, kids.concat(rest.map(make)));
+  }).catch(function () { toast('চেক করা যায়নি'); next(8000); });
 }
+$('go').onclick = function () { $('go').disabled = true; act('start', '').then(function () { setTimeout(load, 600); }); };
+$('retry').onclick = $('go').onclick;
+$('ref').onclick = load;
+$('avd').onchange = function () { act('pick', $('avd').value).then(load); };
+$('diag').onclick = function () { toast('চেক হচ্ছে…'); act('diagnose', ''); };
+$('feat').onclick = function () { act('features', ''); };
 load();
-setInterval(function () { if (document.visibilityState === 'visible' && !(document.activeElement && document.activeElement.tagName === 'SELECT')) load(); }, 30000);
 </script></body></html>

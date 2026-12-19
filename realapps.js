@@ -17,7 +17,7 @@ function create(dir) {
   let db = { avd: {}, win: [], lib: {}, winLib: {}, ver: {}, seeded: {}, pre: {}, gone: {}, clones: {} };
   try { db = { ...db, ...JSON.parse(fs.readFileSync(file, 'utf8')) }; } catch {}
   const save = () => { try { fs.writeFileSync(file + '.tmp', JSON.stringify(db)); fs.renameSync(file + '.tmp', file); } catch {} };
-  const run = (cmd, args, timeout = 20000) => new Promise((ok, no) => execFile(cmd, args, { timeout, windowsHide: true }, (e, out) => e ? no(e) : ok(String(out))));
+  const run = (cmd, args, timeout = 20000) => new Promise((ok, no) => execFile(cmd, args, { timeout, windowsHide: true, env: { ...process.env, __COMPAT_LAYER: 'RunAsInvoker' } }, (e, out) => e ? no(e) : ok(String(out))));
   const sdk = process.env.ANDROID_HOME || path.join(process.env.LOCALAPPDATA || '', 'Android', 'Sdk');
   const adb = path.join(sdk, 'platform-tools', 'adb.exe'), emu = path.join(sdk, 'emulator', 'emulator.exe');
 
@@ -104,6 +104,9 @@ function create(dir) {
   const JAVA = path.join(dir, 'jdk');
   const SM = path.join(sdk, 'cmdline-tools', 'latest', 'bin', 'sdkmanager.bat'), AM = path.join(sdk, 'cmdline-tools', 'latest', 'bin', 'avdmanager.bat');
   const javaExe = () => path.join(JAVA, 'bin', 'java.exe');
+  const imgDir = () => path.join(sdk, 'system-images', 'android-34', 'google_apis_playstore', ARCH);
+  // Everything the phone needs. Whatever is missing is downloaded and installed by itself.
+  const missing = () => [!fs.existsSync(javaExe()) && 'java', !fs.existsSync(SM) && 'tools', !fs.existsSync(adb) && 'adb', !fs.existsSync(emu) && 'emulator', !fs.existsSync(imgDir()) && 'image'].filter(Boolean);
   async function download(url, to, label) {
     const r = await fetch(url);
     if (!r.ok) throw new Error('Download failed: HTTP ' + r.status);
@@ -155,7 +158,7 @@ function create(dir) {
     }
     S.msg = 'লাইসেন্স গ্রহণ করা হচ্ছে…';
     await tool(SM, ['--sdk_root=' + sdk, '--licenses'], 'y\n'.repeat(80));
-    if (!fs.existsSync(emu) || !fs.existsSync(path.join(sdk, 'system-images', 'android-34', 'google_apis_playstore', ARCH))) {
+    if (!fs.existsSync(emu) || !fs.existsSync(adb) || !fs.existsSync(imgDir())) {
       S.msg = 'ইমুলেটার আর ফোনের ইমেজ নামছে (বড় ফাইল, সময় লাগবে)…';
       await tool(SM, ['--sdk_root=' + sdk, 'platform-tools', 'emulator', IMG], 'y\n'.repeat(20), 'ইমুলেটার ও ফোনের ইমেজ');
     }
@@ -202,8 +205,10 @@ function create(dir) {
   const starting = new Map();
   function startReason() { // why the phone could not start, in plain words
     let t = ''; try { t = fs.readFileSync(path.join(dir, 'emulator.log'), 'utf8').slice(-4000); } catch {}
+    if (/elevat|administrator|requires? admin|error 740|access is denied|permission denied|blocked by|smartscreen|windows defender|antivirus/i.test(t)) return 'Windows বা Antivirus ফোনের ইঞ্জিন (qemu) আটকে দিয়েছে। Windows Security → Virus & threat protection → Manage settings → Exclusions-এ ' + path.join(sdk, 'emulator') + ' ফোল্ডারটা যোগ করুন, তারপর আবার "ফোন চালু করুন" চাপুন।';
     if (/hardware acceleration|WHPX|HAXM|AEHD|hypervisor|VT-x|SVM|virtualization/i.test(t)) return 'পিসিতে Virtualization চালু নেই। BIOS-এ Virtualization (Intel VT-x / AMD SVM) চালু করুন, তারপর Windows Features খুলে "Windows Hypervisor Platform" আর "Virtual Machine Platform" চালু করে পিসি রিস্টার্ট দিন।';
     if (/not enough|out of memory|cannot allocate|ram/i.test(t)) return 'পিসিতে RAM কম। অন্য অ্যাপ বন্ধ করে আবার চেষ্টা করুন।';
+    if (!t.trim() && phone.exitCode != null) return 'ফোনের ইঞ্জিন চালু হয়েই বন্ধ হয়ে গেছে (code ' + phone.exitCode + ')। "ডায়াগনস্টিক" বাটন চাপুন, কারণ দেখাবে।';
     return t.trim() ? 'ফোন চালু হয়নি। ' + t.trim().split(/\r?\n/).slice(-2).join(' ').slice(0, 160) : 'ফোন চালু হয়নি, আবার চেষ্টা হচ্ছে…';
   }
   async function ensure(avd) { // the phone is running and booted (started without a window if needed)
@@ -212,12 +217,16 @@ function create(dir) {
       if (!starting.has(avd) || Date.now() - starting.get(avd) > 120000) {
         starting.set(avd, Date.now());
         let fd = 'ignore'; try { fd = fs.openSync(path.join(dir, 'emulator.log'), 'w'); } catch {}
-        const ch = spawn(emu, ['-avd', avd, '-no-window', '-no-boot-anim', '-netdelay', 'none', '-netspeed', 'full'], { detached: true, stdio: ['ignore', fd, fd], windowsHide: true });
-        ch.on('error', () => {}); ch.on('exit', () => { starting.delete(avd); }); ch.unref();
+        phone.exitCode = null;
+        // RunAsInvoker: the engine (qemu) runs as the normal user and never pops up the Windows "allow this app" (UAC) box that used to cancel the start.
+        const env = { ...process.env, __COMPAT_LAYER: 'RunAsInvoker', ANDROID_SDK_ROOT: sdk, ANDROID_HOME: sdk };
+        const ch = spawn(emu, ['-avd', avd, '-no-window', '-no-boot-anim', '-no-audio', '-gpu', 'swiftshader_indirect', '-no-snapshot-save', '-netdelay', 'none', '-netspeed', 'full'], { detached: true, stdio: ['ignore', fd, fd], windowsHide: true, env });
+        ch.on('error', e => { phone.lastError = 'ফোনের ইঞ্জিন চালু করা যায়নি: ' + String(e && e.message || e).slice(0, 120); starting.delete(avd); });
+        ch.on('exit', code => { phone.exitCode = code; starting.delete(avd); }); ch.unref();
         try { if (fd !== 'ignore') fs.closeSync(fd); } catch {}
       }
       for (let i = 0; i < 90 && !s; i++) { await sleep(2000); s = await serial(avd).catch(() => null); if (!s && !starting.has(avd) && i > 5) break; /* emulator already quit */ }
-      if (!s) { phone.lastError = startReason(); throw new Error('phone did not start'); }
+      if (!s) { if (!phone.lastError || /বন্ধ|হয়নি/.test(phone.lastError)) phone.lastError = startReason(); throw new Error('phone did not start'); }
       phone.lastError = '';
     }
     for (let i = 0; i < 120; i++) { if ((await run(adb, ['-s', s, 'shell', 'getprop', 'sys.boot_completed']).catch(() => '')).trim() === '1') { starting.delete(avd); return s; } await sleep(2000); }
@@ -468,12 +477,13 @@ const q=location.search;async function L(){const a=await (await fetch('api/apps'
   srv.listen(0, '127.0.0.1', () => { storePort = srv.address().port; });
   phone.storeApps = storeApps; phone.getApp = getApp;
   phone.setup = () => { startSetup(null); return { ...S }; };
+  phone.missing = missing;
   phone.avdOf = id => db.avd[id] || '';
   phone.setupStatus = () => ({ ...S, startError: phone.lastError || '' });
   // At every start: if the Android tools or the phone are missing, they are downloaded and made by themselves (Windows only).
   phone.autoSetup = async () => {
     if (process.platform !== 'win32' || S.running) return;
-    if (!fs.existsSync(emu) || !fs.existsSync(adb) || !fs.existsSync(SM)) return startSetup(null);
+    if (missing().length) return startSetup(null);
     if (!(await avdList()).some(x => !x.startsWith(CLONE_PRE))) startSetup(null);
   };
   // One click: newest Android emulator, tools and phone image, plus the Play Store icons.
@@ -499,7 +509,7 @@ const q=location.search;async function L(){const a=await (await fetch('api/apps'
       return { windows: true, apps: [{ n: 'Microsoft Store', id: 'store', i: true, p: true }, ...first([...all].map(([id, n]) => [n, id])).map(([n, id]) => ({ n, id, i: db.win.includes(id), saved: Object.hasOwn(db.winLib, id), p: PINNED.includes(n) }))] };
     }
     if (S.running || S.error || (S.done && S.msg && !fs.existsSync(adb))) return { needSetup: true, setup: { ...S }, apps: [] };
-    if (!fs.existsSync(emu)) { startSetup(dev); return { needSetup: true, setup: { ...S }, apps: [] }; }
+    if (missing().length) { startSetup(dev); return { needSetup: true, setup: { ...S }, apps: [] }; }
     const avds = (await run(emu, ['-list-avds'])).split(/\r?\n/).filter(x => /^[\w.-]+$/.test(x) && !x.startsWith(CLONE_PRE));
     if (!avds.length) { startSetup(dev); return { needSetup: true, setup: { ...S }, apps: [] }; }
     if (!avds.includes(db.avd[dev])) { db.avd[dev] = avds.includes(AVD_NAME) ? AVD_NAME : avds[0]; save(); } // the phone is chosen automatically
@@ -509,7 +519,7 @@ const q=location.search;async function L(){const a=await (await fetch('api/apps'
     if (avd) try { s = await serial(avd); if (s) pk = await run(adb, ['-s', s, 'shell', 'pm', 'list', 'packages']); } catch {}
     const have = new Set(pk.split(/\r?\n/).map(x => x.replace('package:', '')));
     if (s && pk) share(s); // in the background
-    return { avds, avd, on: !!s, startError: s ? '' : (phone.lastError || ''), apps: [['Play Store', 'com.android.vending'], ...first(ANDROID), ...Object.entries(db.lib).filter(([id]) => !ANDROID.some(a => a[1] === id)).map(([id, n]) => [n, id])].map(([n, id]) => ({ n, id, i: have.has(id), saved: fs.existsSync(path.join(dir, 'apks', id)), icon: iconOf(id), p: n === 'Play Store' || PINNED.includes(n) })) };
+    return { avds, avd, on: !!s, starting: !!(avd && starting.has(avd)), startError: s ? '' : (phone.lastError || ''), apps: [['Play Store', 'com.android.vending'], ...first(ANDROID), ...Object.entries(db.lib).filter(([id]) => !ANDROID.some(a => a[1] === id)).map(([id, n]) => [n, id])].map(([n, id]) => ({ n, id, i: have.has(id), saved: fs.existsSync(path.join(dir, 'apks', id)), icon: iconOf(id), p: n === 'Play Store' || PINNED.includes(n) })) };
   }
   async function act(dev, windows, op, id) {
     if (windows) {
@@ -522,20 +532,41 @@ const q=location.search;async function L(){const a=await (await fetch('api/apps'
       save(); return 'ইনস্টল হয়েছে';
     }
     if (op === 'setup') { startSetup(dev); return 'সেটআপ শুরু হয়েছে, অপেক্ষা করুন…'; }
+    if (missing().length && op !== 'pick') { startSetup(dev); return 'ফোনের দরকারি জিনিস (ইমুলেটার ইত্যাদি) নামছে, শেষ হলে ফোন নিজেই চালু হবে। ইন্টারনেট চালু রাখুন।'; }
     const avds = (await run(emu, ['-list-avds'])).split(/\r?\n/);
     if (op === 'pick') { if (avds.includes(id)) { db.avd[dev] = id; save(); } return ''; }
     const avd = db.avd[dev];
     if (!avd || !avds.includes(avd)) return 'আগে একটা ফোন বাছুন';
-    if (op === 'start') { ensure(avd).catch(() => {}); return 'ফোন চালু হচ্ছে'; }
+    if (op === 'start') { phone.lastError = ''; S.autoOn = true; ensure(avd).catch(() => {}); return 'ফোন চালু হচ্ছে… (প্রথমবার ২–৫ মিনিট লাগতে পারে)'; }
+    if (op === 'diagnose') return diagnose(avd);
+    if (op === 'features') { spawn('optionalfeatures.exe', [], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref(); return 'Windows Features খুলছে: "Windows Hypervisor Platform" আর "Virtual Machine Platform" টিক দিয়ে OK চাপুন, তারপর পিসি রিস্টার্ট দিন।'; }
     if (id !== 'com.android.vending' && !ANDROID.some(a => a[1] === id) && !Object.hasOwn(db.lib, id)) return 'Unknown app';
-    const s = await serial(avd);
-    if (!s) return 'আগে ফোন চালু করুন';
+    let s = await serial(avd);
+    if (!s) { // the phone is off: it is started now and the app follows by itself, nothing is lost
+      phone.lastError = ''; S.autoOn = true;
+      ensure(avd).then(x => appOn(x, op, id)).catch(() => {});
+      return 'ফোন চালু হচ্ছে, চালু হলেই অ্যাপটা নিজে নামবে। অপেক্ষা করুন…';
+    }
+    return appOn(s, op, id);
+  }
+  async function appOn(s, op, id) {
     if (op === 'get' && Object.hasOwn(db.lib, id)) {
       const box = path.join(dir, 'apks', id);
       if (fs.existsSync(box)) { await run(adb, ['-s', s, 'install-multiple', '-r', ...fs.readdirSync(box).map(f => path.join(box, f))], 300000); return 'ইনস্টল হয়েছে'; }
     }
     await run(adb, ['-s', s, 'shell', ...(op === 'open' ? ['monkey', '-p', id, '-c', 'android.intent.category.LAUNCHER', '1'] : ['am', 'start', '-a', 'android.intent.action.VIEW', '-d', 'market://details?id=' + id])]);
-    return op === 'open' ? '' : 'ফোনের Play Store-এ Install চাপুন';
+    return op === 'open' ? '' : 'ফোনের Play Store খুলেছে: Install চাপুন (প্রথমবার Google অ্যাকাউন্টে লগইন করতে হবে)। একবার নামলে অ্যাপটা এখানে সেভ থাকবে।';
+  }
+  // What is wrong, in plain words: CPU virtualization, acceleration, the engine's own log
+  async function diagnose(avd) {
+    const out = [];
+    out.push('ইঞ্জিন: ' + (fs.existsSync(emu) ? 'আছে' : 'নেই'));
+    try { out.push('Virtualization (CPU): ' + ((await run('powershell', ['-NoProfile', '-Command', '(Get-CimInstance Win32_Processor | Select -First 1).VirtualizationFirmwareEnabled'], 15000)).trim() === 'True' ? 'চালু' : 'বন্ধ (BIOS-এ চালু করুন)')); } catch { out.push('Virtualization: চেক করা যায়নি'); }
+    try { out.push('Acceleration: ' + (await run(emu, ['-accel-check'], 20000)).trim().split(/\r?\n/).slice(-2).join(' ')); } catch (e) { out.push('Acceleration সমস্যা: ' + String((e && (e.stdout || e.stderr)) || e.message || e).trim().slice(0, 200)); }
+    out.push('RAM: ' + Math.round(os.totalmem() / 1024 ** 3) + ' GB');
+    let t = ''; try { t = fs.readFileSync(path.join(dir, 'emulator.log'), 'utf8').trim().split(/\r?\n/).slice(-4).join(' | ').slice(-300); } catch {}
+    out.push('শেষ লগ: ' + (t || 'খালি') + (phone.exitCode != null ? ' (exit ' + phone.exitCode + ')' : ''));
+    return out.join('\n');
   }
   // Windows: the permanent apps are installed automatically (Microsoft Store has no official YouTube app).
   let installing = false;
@@ -564,6 +595,7 @@ const q=location.search;async function L(){const a=await (await fetch('api/apps'
     fetchIcons();
   }
   return { state, act, phone, start() { setTimeout(async () => { if (os.totalmem() >= 8 * 1024 ** 3 && fs.existsSync(emu)) { const a = await defaultAvd().catch(() => ''); if (a) ensure(a).catch(() => {}); } }, 30000); // the phone starts with Tab Nest, so Play Store keeps the apps updated
+    setInterval(() => { phone.autoSetup().catch(() => {}); }, 300000); // missing parts (or a failed download) are tried again every 5 minutes
     setTimeout(fetchIcons, 3000); setTimeout(watch, 5000); setInterval(watch, 30000); setTimeout(scanWindows, 15000); setInterval(scanWindows, 600000); setTimeout(updateWindows, 60000); setInterval(updateWindows, 3600000); } };
 }
 module.exports = { create };
